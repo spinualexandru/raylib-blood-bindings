@@ -1,0 +1,109 @@
+namespace studies
+
+// Original moth markings, painted once into two small textures. Polar coordinates
+// let the membrane, veins and markings all follow the same scalloped edge.
+priv const MOTH_WINE: raylib.Color = raylib.Color { r: 91, g: 12, b: 34, a: 255 }
+priv const MOTH_ROSE: raylib.Color = raylib.Color { r: 255, g: 148, b: 157, a: 255 }
+priv const MOTH_COAL: raylib.Color = raylib.Color { r: 31, g: 13, b: 22, a: 255 }
+
+priv fn moth_radius(angle: f32, points: [raylib.Vector2]) -> f32 needs { raylib.C } {
+    if angle < points[0].x { return 0.0 }
+    for i in 1..points.len() {
+        let a = points[i - 1]
+        let b = points[i]
+        if angle <= b.x {
+            return raylib.C.lerp(a.y, b.y, (angle - a.x)/(b.x - a.x))
+        }
+    }
+    0.0
+}
+
+priv fn moth_outline(angle: f32, fore: bool) -> f32 needs { raylib.C } {
+    if fore {
+        return moth_radius(angle, [
+            moth_v(-67.0, 0.0), moth_v(-48.0, 90.0), moth_v(-37.0, 221.0),
+            moth_v(-32.0, 311.0), moth_v(-28.0, 365.0), moth_v(-26.0, 374.0),
+            moth_v(-24.0, 360.0), moth_v(-21.0, 332.0), moth_v(-15.0, 313.0),
+            moth_v(-8.0, 293.0), moth_v(0.0, 258.0), moth_v(8.0, 211.0),
+            moth_v(15.0, 151.0), moth_v(21.0, 87.0), moth_v(33.0, 0.0)
+        ])
+    }
+    moth_radius(angle, [
+        moth_v(-6.0, 0.0), moth_v(13.0, 184.0), moth_v(21.0, 210.0),
+        moth_v(27.0, 218.0), moth_v(34.0, 211.0), moth_v(43.0, 190.0),
+        moth_v(50.0, 181.0), moth_v(56.0, 192.0), moth_v(62.0, 230.0),
+        moth_v(63.0, 235.0), moth_v(65.0, 194.0), moth_v(70.0, 156.0),
+        moth_v(80.0, 117.0), moth_v(88.0, 0.0)
+    ])
+}
+
+priv fn moth_dye(x: f32, y: f32, fore: bool) -> raylib.Color needs { raylib.C } {
+    let angle = std.f32.atan2(y, x)*raylib.RAD2DEG
+    let r = std.f32.sqrt(x*x + y*y)
+    let span = moth_outline(angle, fore)
+    if r >= span { return raylib.BLANK }
+
+    // Curve the radial veins and scallop the exposed outer edge between them.
+    let f = r/span
+    let freq: f32 = if fore { 0.54 } else { 0.33 }
+    let vein = std.f32.sin(angle*freq + 2.2*f + 0.5*std.f32.sin(f*7.0)).abs()
+    let scallop = if (fore && angle < -24.0) || (!fore && angle > 54.0) { 0.0 } else { vein*7.0 }
+    let edge = span - r - scallop
+    if edge < 0.0 { return raylib.BLANK }
+    if edge < 1.8 { return MOTH_ROSE }
+
+    // The screen of dots stays attached to the membrane as it bends.
+    let dx = raylib.C.wrap(x + y*0.36, 0.0, 4.0) - 2.0
+    let dy = raylib.C.wrap(y, 0.0, 3.8) - 1.9
+    let dot = dx*dx + dy*dy
+    let ripple = 0.016*std.f32.sin(angle*0.29) + 0.054*vein
+    let band = f + ripple
+    let ink = raylib.C.color_lerp(move MOTH_WINE, move HOT, f*1.35)
+    if band > 0.95 { ink = MOTH_COAL }
+    else if band > 0.92 { ink = HOT }
+    else if band > 0.79 { ink = MOTH_WINE }
+    else if band > 0.75 { ink = MOTH_ROSE }
+    else if band > 0.71 { ink = PAPER }
+    else if dot < 2.3 - vein { ink = RED }
+    if vein < 0.10 + 3.0/(r + 6.0) { ink = MOTH_COAL }
+    else if vein < 0.16 && f < 0.85 { ink = MOTH_ROSE }
+    if f > 0.80 && f < 0.91 && vein > 0.81 + ((f - 0.85)*9.0).abs() { ink = PAPER }
+    if f > 0.86 && dot < 0.85 { ink = HOT }
+
+    // Offset nested ellipses give the eyespots their bright crescent.
+    let u = if fore { x - 173.0 } else { x - 94.0 }
+    let v = if fore { y + 51.0 } else { y - 86.0 }
+    let a = if fore { (u - v*0.40)/45.0 } else { (u + v*0.48)/35.0 }
+    let b = if fore { (v + u*0.40)/32.0 } else { (v - u*0.48)/29.0 }
+    let dist = a*a + b*b
+    if dist < 1.22 { ink = MOTH_COAL }
+    if dist < 1.05 { ink = if dot < 1.3 { MOTH_ROSE } else { PAPER } }
+    if dist < 0.79 { ink = RED }
+    if dist < 0.60 { ink = HOT }
+    if (a - 0.1)*(a - 0.1) + (b + 0.09)*(b + 0.09) < 0.44 { ink = INK }
+    if (a + 0.09)*(a + 0.09) + (b + 0.26)*(b + 0.26) < 0.043 { ink = PAPER }
+    ink
+}
+
+priv fn moth_texture(fore: bool) -> raylib.Texture needs { raylib.C } {
+    let bytes = Vec.zeroed_u8(720*528*4)
+    for row in 0..528 {
+        let y = row.to_f32()*0.5 - (if fore { 196.0 } else { 36.0 })
+        for col in 0..720 {
+            let c = moth_dye(col.to_f32()*0.5, y, fore)
+            let i = (row*720 + col)*4
+            bytes[i] = c.r
+            bytes[i + 1] = c.g
+            bytes[i + 2] = c.b
+            bytes[i + 3] = c.a
+        }
+    }
+    // rlLoadTexture copies the pixels before the Blood buffer leaves scope.
+    let format = raylib.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8
+    let id = raylib.C.rl_load_texture(.Some(bytes), 720, 528, format, 1)
+    let owner = raylib.Texture { id, width: 720, height: 528, mipmaps: 1, format }
+    expect(raylib.C.is_texture_valid(move owner))
+    raylib.C.gen_texture_mipmaps(mut owner)
+    raylib.C.set_texture_filter(move owner, raylib.TEXTURE_FILTER_TRILINEAR)
+    owner
+}

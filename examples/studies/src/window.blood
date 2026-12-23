@@ -1,0 +1,67 @@
+namespace studies
+
+pub fn main() {
+    provide { std.sys.Host, raylib.C } {
+        let args = std.os.args()
+        if args.contains("--gallery") || study_index(args) >= 0 {
+            let app = studio(move args)
+            defer finish_studio(move app)
+            if app.menu { gallery(app) }
+            else { show_study(app, study_index(app.args)) }
+        }
+        else { wave_field(args.contains("--one-frame")) }
+    }
+}
+
+priv fn camera_at(position: raylib.Vector3) -> raylib.Camera3D needs { raylib.C } {
+    raylib.Camera3D {
+        position, target: raylib.C.vector3_zero()
+        up: raylib.Vector3 { x: 0.0, y: 1.0, z: 0.0 }
+        projection: raylib.CAMERA_PERSPECTIVE, fovy: 45.0
+    }
+}
+
+priv fn wave_field(one_frame: bool) needs { raylib.C } {
+    raylib.C.init_window(960, 540, c"Wave field  |  raylib + Blood")
+    defer raylib.C.close_window()
+    raylib.C.set_target_fps(60)
+    let time: f32 = 0.0
+    let angle: f32 = 0.75
+    let paused = false
+    let midnight = raylib.Color { r: 12, g: 16, b: 33, a: 255 }
+    let mint = raylib.Color { r: 97, g: 242, b: 205, a: 255 }
+    let indigo = raylib.Color { r: 76, g: 58, b: 193, a: 255 }
+
+    while !raylib.C.window_should_close() {
+        let dt = raylib.C.get_frame_time()
+        if raylib.C.is_key_pressed(raylib.KEY_SPACE) { paused = !paused }
+        if raylib.C.is_key_down(raylib.KEY_LEFT) { angle -= dt }
+        if raylib.C.is_key_down(raylib.KEY_RIGHT) { angle += dt }
+        if !paused { time += dt }
+        let camera = camera_at(raylib.Vector3 {
+            x: 13.0*std.f32.sin(angle), y: 10.0, z: 13.0*std.f32.cos(angle)
+        })
+        raylib.C.begin_drawing()
+        raylib.C.clear_background(move midnight)
+        raylib.C.begin_mode_3d(move camera)
+        for i in 0..15 {
+            for j in 0..15 {
+                let x = (i.to_f32() - 7.0)*0.66
+                let z = (j.to_f32() - 7.0)*0.66
+                let wave = 0.5 + 0.5*std.f32.sin(1.6*std.f32.sqrt(x*x + z*z) - time*2.7)
+                let center = raylib.Vector3 { x, y: wave - 0.5, z }
+                let color = raylib.C.color_lerp(move indigo, move mint, wave)
+                raylib.C.draw_cube(move center, 0.56, 1.0, 0.56, move color)
+                raylib.C.draw_cube_wires(move center, 0.56, 1.0, 0.56, move midnight)
+            }
+        }
+        raylib.C.end_mode_3d()
+        raylib.C.draw_text(c"WAVE FIELD", 32, 30, 30, move mint)
+        raylib.C.draw_text(c"raylib  /  Blood", 34, 68, 18, move raylib.RAYWHITE)
+        let help = if paused { c"SPACE   resume       LEFT / RIGHT   rotate" }
+            else { c"SPACE   pause       LEFT / RIGHT   rotate" }
+        raylib.C.draw_text(help, 32, 492, 16, move raylib.RAYWHITE)
+        raylib.C.end_drawing()
+        if one_frame { break }
+    }
+}

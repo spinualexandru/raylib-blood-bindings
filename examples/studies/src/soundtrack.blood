@@ -1,0 +1,103 @@
+namespace studies
+
+// Live playback and the recorder share a 48 kHz mono float mixer.
+// At 30 fps every captured frame corresponds to exactly 1600 samples.
+priv linear struct Speaker {
+    stream: Option<raylib.AudioStream>
+    recording: std.bytes.Bytes
+}
+
+priv fn speaker(app: Studio) -> Speaker needs { raylib.C } {
+    let stream: Option<raylib.AudioStream> = .None
+    if app.limit == 0 {
+        raylib.C.init_audio_device()
+        if raylib.C.is_audio_device_ready() {
+            raylib.C.set_audio_stream_buffer_size_default(1600)
+            let live = raylib.C.load_audio_stream(48000, 32, 1)
+            if raylib.C.is_audio_stream_valid(move live) {
+                raylib.C.play_audio_stream(move live)
+                stream = .Some(live)
+            } else {
+                raylib.C.close_audio_device()
+            }
+        }
+    }
+    Speaker { stream, recording: std.bytes.Bytes.new() }
+}
+
+priv fn finish_audio(app: Studio, move output: Speaker) needs { raylib.C } {
+    let Speaker { stream, recording } = output
+    if stream is .Some(live) {
+        raylib.C.unload_audio_stream(move live)
+        raylib.C.close_audio_device()
+    }
+    if !app.frames.is_empty() {
+        provide { std.mem.Arena } {
+            let path = cstr("${app.frames}/mix.f32le")
+            expect(raylib.C.save_file_data(path, recording, recording.len().to_i32()))
+        }
+    }
+}
+
+priv fn mix_audio(app: Studio, mut output: Speaker, render: u64 -> Vec<u8>) needs { raylib.C } {
+    if output.stream is .Some(live) {
+        for _ in 0..2 {
+            if !raylib.C.is_audio_stream_processed(move live) { break }
+            let pcm = render(1600)
+            expect(pcm.len() == 1600*4)
+            raylib.C.update_audio_stream(move live, pcm, 1600)
+        }
+    } else {
+        // Keep the sequencer running silently if the machine has no device.
+        let pcm = render(if app.limit > 0 { 1600 } else { (step(app)*48000.0).to_u64() })
+        if !app.frames.is_empty() { output.recording.push_bytes(pcm) }
+    }
+}
+
+// Short synthesized effects. Each channel has its own sample clock so a
+// second pilot collecting a spark doesn't cut off the first pilot's note.
+@derive(Copy)
+priv struct Effects {
+    ages: [i32; 5] = [24000; 5]
+    notes: [f32; 2] = [440.0, 660.0]
+}
+
+priv fn fx_block(mut fx: Effects, count: u64) -> Vec<u8> {
+    let pcm = std.bytes.Bytes.with_capacity(count*4)
+    for _ in 0..count {
+        let v: f32 = 0.0
+        for i in 0..5 {
+            if fx.ages[i] >= 24000 { continue }
+            let t = fx.ages[i].to_f32()/48000.0
+            fx.ages[i] += 1
+            if i == 0 {
+                // A short descending chirp for the cannon.
+                v += 0.19*std.f32.sin(180.0*(1.0 - std.f32.exp(-32.0*t)))*std.f32.exp(-25.0*t)
+            } else if i == 1 || i == 2 {
+                let pitch = if i == 1 { 119.0 } else { 51.0 }
+                let phase = 6.283185*pitch*t + 1.4*std.f32.sin(570.0*t)*std.f32.exp(-18.0*t)
+                v += 0.32*std.f32.sin(phase)*std.f32.exp(-13.0*t)
+            } else {
+                let phase = 6.283185*fx.notes[i-3]*t
+                v += 0.22*(std.f32.sin(phase) + 0.37*std.f32.sin(2.01*phase))*std.f32.exp(-12.0*t)
+            }
+        }
+        pcm.push_u32_le(std.f32.to_bits(std.num.clamp(v, -0.95, 0.95)))
+    }
+    pcm.into_vec()
+}
+
+test "the arcade mixer returns silence before a hit and bounded PCM during one" {
+    let fx = Effects {}
+    let silence = fx_block(mut fx, 16)
+    for byte in silence { assert byte == 0 }
+    fx.ages = [0; 5]
+    let audio = fx_block(mut fx, 1600)
+    assert audio.len() == 6400 && fx.ages[1] == 1600
+    let peak: f32 = 0.0
+    for i in 0..1600 {
+        let v = std.f32.from_bits(std.bytes.load_u32_le(audio, 4*i))
+        peak = std.num.max(peak, v.abs())
+    }
+    assert peak > 0.2 && peak < 1.0
+}

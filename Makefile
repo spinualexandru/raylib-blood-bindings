@@ -7,8 +7,11 @@ CPPFLAGS += -I$(SRC) -I$(SRC)/external/glfw/include -DPLATFORM_DESKTOP_GLFW \
             -DGRAPHICS_API_OPENGL_33 -D_GLFW_X11
 MODULES := rcore rshapes rtextures rtext rmodels raudio rglfw
 OBJECTS := $(addprefix build/,$(addsuffix .o,$(MODULES)))
+EXAMPLES := build/raylib-examples
+STUDIES := shader 8080 ui animation multiplayer mandelbrot
 
 .PHONY: all lib fetch clean generate check-generated test check demo smoke verify-api verify FORCE
+.PHONY: examples gallery wave $(STUDIES) capture
 .NOTPARALLEL: verify
 all: test
 
@@ -52,8 +55,23 @@ check: lib
 demo: lib
 	blood build examples.main --release -o build/demo
 
-smoke: demo
+examples: lib
+	blood build studies.main --release -o $(EXAMPLES)
+
+gallery $(STUDIES): examples
+	./$(EXAMPLES) --$@ $(ARGS)
+
+wave: examples
+	./$(EXAMPLES) $(ARGS)
+
+capture: examples
+	python3 tools/capture_examples.py $(CAPTURE)
+
+smoke: demo examples
 	LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a ./build/demo --smoke
+	LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s '-screen 0 1280x720x24' sh -ec '\
+		./$(EXAMPLES) --one-frame; \
+		for name in gallery $(STUDIES); do ./$(EXAMPLES) --$$name --one-frame; done'
 
 verify-api: lib
 	python3 tools/verify.py $(SRC)

@@ -1,0 +1,253 @@
+namespace studies
+
+// All moving parts use the same nine-second clock. The pose at any instant is
+// independent of earlier frames, so a mouse drag can run the scene backwards.
+priv const MOTH_SIDES: [f32; 2] = [-1.0, 1.0]
+priv const MOTH_LOOP: f32 = 9.0
+priv const MOTH_TAU: f32 = 2.0*raylib.PI
+
+@derive(Copy)
+priv struct MothPose {
+    center: raylib.Vector2
+    roll: f32
+    stroke: f32
+    power: f32
+    phase: f32
+}
+
+priv fn moth_v(x: f32, y: f32) -> raylib.Vector2 { raylib.Vector2 { x, y } }
+
+priv fn moth_ease(start: f32, end: f32, time: f32) -> f32 {
+    let t = std.num.clamp((time - start)/(end - start), 0.0, 1.0)
+    t*t*(3.0 - 2.0*t)
+}
+
+priv fn moth_pose(time: f32) -> MothPose {
+    let phase = time*MOTH_TAU/MOTH_LOOP
+    let glide = moth_ease(3.55, 4.50, time) - moth_ease(5.85, 6.65, time)
+    let stroke = phase*12.0 - 1.1*std.f32.sin(phase*2.0)
+    let power = 1.0 - 0.90*glide
+    let center = moth_v(795.0 + 65.0*std.f32.sin(phase),
+        318.0 + 12.0*std.f32.sin(phase*2.0) + power*7.5*std.f32.sin(stroke - 0.7))
+    MothPose { center, roll: 0.095*std.f32.sin(phase*2.0 - 0.4), stroke, power, phase }
+}
+
+priv fn moth_point(pose: MothPose, x: f32, y: f32) -> raylib.Vector2 needs { raylib.C } {
+    raylib.C.vector2_add(move pose.center, move raylib.C.vector2_rotate(move moth_v(x, y), pose.roll))
+}
+
+// The shoulder leads the tip, and the hindwing follows the forewing. Each
+// segment retains its length in 3D even as its projected width contracts.
+priv fn moth_angle(pose: MothPose, delay: f32, side: f32) -> f32 {
+    let phase = pose.stroke - delay
+    0.08 + pose.power*(0.24 + 0.83*std.f32.sin(phase)) + side*pose.roll
+}
+
+// Project the articulated strips through a long lens with a slight downward tilt.
+priv fn moth_vertex(pose: MothPose, x: f32, z: f32, y: f32, u: f32, v: f32) needs { raylib.C } {
+    let zoom = 1900.0/(1900.0 - z)
+    let p = moth_point(pose, x*zoom, (y*0.94 + z*0.09)*zoom)
+    raylib.C.rl_tex_coord2f(u, v)
+    raylib.C.rl_vertex2f(p.x, p.y)
+}
+
+priv fn moth_wing(pose: MothPose, tex: raylib.Texture, side: f32, fore: bool) needs { raylib.C } {
+    let offset: f32 = if fore { -196.0 } else { -36.0 }
+    let delay: f32 = if fore { 0.0 } else { 0.58 }
+    let x = 7.0*side
+    let z: f32 = 0.0
+    raylib.C.rl_set_texture(tex.id)
+    raylib.C.rl_begin(raylib.RL_QUADS)
+    for i in 0..24 {
+        let u = i.to_f32()/24.0
+        let a = moth_angle(pose, delay + u*0.9, side)
+        let next_x = x + side*15.0*std.f32.cos(a)
+        let next_z = z + 15.0*std.f32.sin(a)
+        let shade = (175.0 + 80.0*std.f32.cos(a)).to_u8()
+        raylib.C.rl_color4ub(shade, shade, shade, 255)
+        let v: f32 = if side > 0.0 { 0.0 } else { 1.0 }
+        let top = offset + v*264.0
+        let bottom = offset + (1.0 - v)*264.0
+        moth_vertex(pose, x, z, top, u, v)
+        moth_vertex(pose, x, z, bottom, u, 1.0 - v)
+        moth_vertex(pose, next_x, next_z, bottom, u + 1.0/24.0, 1.0 - v)
+        moth_vertex(pose, next_x, next_z, top, u + 1.0/24.0, v)
+        x = next_x
+        z = next_z
+    }
+    raylib.C.rl_end()
+    raylib.C.rl_set_texture(0)
+}
+
+priv fn moth_body(pose: MothPose) needs { raylib.C } {
+    // Tapered, jointed abdomen and a pair of articulated feelers.
+    for i in 0..10 {
+        let k = 9.0 - i.to_f32()
+        let x = k*std.f32.sin(pose.phase*3.0 - k*0.21)
+        let p = moth_point(pose, x, k*10.0 + 19.0)
+        raylib.C.draw_ellipse_v(move p, 18.0 - k, 13.0 - k*0.35, move INK)
+        raylib.C.draw_ellipse_v(move p, 14.0 - k, 10.0 - k*0.35, move RED)
+        raylib.C.draw_ellipse_v(move moth_v(p.x, p.y - 3.0), 13.0 - k, 9.0 - k*0.35, move MOTH_COAL)
+        raylib.C.draw_circle_v(move p, 2.3 - 0.15*k, move PAPER)
+    }
+    for side in MOTH_SIDES {
+        let prev = moth_point(pose, 6.0*side, -53.0)
+        for i in 1..=28 {
+            let f = i.to_f32()/28.0
+            let sway = 0.16*std.f32.sin(pose.phase*4.0 - f*2.0)
+            let a = 0.19 + 1.38*f + sway
+            let next = moth_v(prev.x + 5.0*side*std.f32.sin(a), prev.y - 5.0*std.f32.cos(a))
+            raylib.C.draw_line_ex(move prev, move next, 2.0, move MOTH_ROSE)
+            let fringe = 12.0*std.f32.sin(f*raylib.PI)
+            raylib.C.draw_line_ex(move prev, move moth_v(prev.x - side*fringe*std.f32.cos(a), prev.y - fringe*std.f32.sin(a)), 1.3, move RED)
+            prev = next
+        }
+        raylib.C.draw_circle_v(move prev, 3.0, move PAPER)
+        for j in 0..3 {
+            let k = j.to_f32()
+            let shoulder = moth_point(pose, 12.0*side, k*16.0 - 24.0)
+            let knee = moth_point(pose, 48.0*side, k*52.0 - 56.0)
+            let flex = 6.0*std.f32.sin(pose.stroke - k)
+            let tip = moth_point(pose, (67.0 + flex)*side, k*78.0 - 93.0 + flex)
+            raylib.C.draw_line_ex(move shoulder, move knee, 3.0, move INK)
+            raylib.C.draw_line_ex(move knee, move tip, 2.5, move MOTH_COAL)
+            raylib.C.draw_circle_v(move knee, 3.0, move INK)
+            raylib.C.draw_circle_v(move knee, 1.5, move MOTH_ROSE)
+        }
+    }
+    let head = moth_point(pose, 0.0, -50.0)
+    raylib.C.draw_circle_v(move head, 19.0, move INK)
+    raylib.C.draw_circle_v(move head, 14.0, move RED)
+    for side in MOTH_SIDES {
+        let eye = moth_point(pose, 12.0*side, -52.0)
+        raylib.C.draw_circle_v(move eye, 6.5, move INK)
+        raylib.C.draw_circle_v(move eye, 4.0, move PAPER)
+    }
+    let body = moth_point(pose, 0.0, -7.0)
+    raylib.C.draw_ellipse_v(move body, 27.0, 38.0, move INK)
+    raylib.C.draw_ellipse_v(move body, 21.0, 31.0, move MOTH_ROSE)
+    raylib.C.draw_ellipse_v(move body, 19.0, 28.0, move MOTH_COAL)
+    raylib.C.draw_circle_v(move body, 13.0, move RED)
+    raylib.C.draw_circle_v(move body, 8.0, move INK)
+    raylib.C.draw_circle_v(move body, 4.0 + 2.0*std.f32.sin(pose.stroke), move PAPER)
+}
+
+priv fn moth_orbit(center: raylib.Vector2, a: f32, radius: f32) -> raylib.Vector2 {
+    moth_v(center.x + radius*std.f32.cos(a), center.y + radius*std.f32.sin(a))
+}
+
+priv fn moth_sky(pose: MothPose) needs { raylib.C } {
+    let center = moth_v(795.0, 318.0)
+    raylib.C.draw_circle_gradient(move center, 228.0, move MOTH_WINE, move INK)
+    raylib.C.draw_circle_lines_v(move center, 185.0, move RULE)
+    raylib.C.draw_circle_lines_v(move center, 220.0, move RULE)
+    for i in 0..96 {
+        let a = i.to_f32()*MOTH_TAU/96.0
+        let tick: f32 = if i%4 == 0 { 10.0 } else { 4.0 }
+        raylib.C.draw_line_v(move moth_orbit(center, a, 220.0), move moth_orbit(center, a, 220.0 + tick), move RULE)
+    }
+    for i in 0..3 {
+        let a = pose.phase + i.to_f32()*MOTH_TAU/3.0
+        raylib.C.draw_circle_v(move moth_orbit(center, a, 220.0), 3.5, move HOT)
+    }
+
+    // Integer cycles make the sparks return to their starting positions.
+    for i in 0..174 {
+        let f = i.to_f32()
+        let x = 373.0 + raylib.C.wrap(f*391.5, 0.0, 836.0) + 22.0*std.f32.sin(pose.phase + f)
+        let y = 93.0 + raylib.C.wrap(f*217.0 - pose.phase*456.0/MOTH_TAU, 0.0, 456.0)
+        let light = std.f32.sin((y - 93.0)*raylib.PI/456.0)
+        let on = 0.55 + 0.45*std.f32.sin(f*45.0 + pose.phase*4.0)
+        let color = raylib.C.fade(move (if i%4 == 0 { PAPER } else { HOT }), on*light)
+        let w: f32 = if i%9 == 0 { 6.0 } else { 1.0 }
+        raylib.C.draw_line_ex(move moth_v(x - w, y), move moth_v(x + w, y), 1.5, move color)
+        if i%9 == 0 { raylib.C.draw_line_ex(move moth_v(x, y - w), move moth_v(x, y + w), 1.5, move color) }
+    }
+}
+
+priv fn moth_caption(app: Studio, time: f32) needs { raylib.C } {
+    let phase = if time < 2.25 { "HOVER" } else if time < 4.5 { "BANK" } else if time < 6.0 { "GLIDE" } else { "RETURN" }
+    title(app, "NIGHT", 44, 153, 111, PAPER)
+    title(app, "FLIGHT", 44, 252, 111, RED)
+    raylib.C.draw_rectangle(46, 376, 95, 29, move RED)
+    label(app, phase, 46 + (95 - text_width(app, phase, 18))/2, 381, 18, INK)
+    label(app, "wing angle", 46, 444, 18, GRAY)
+    let angle = (moth_angle(moth_pose(time), 0.0, 0.0)*raylib.RAD2DEG).to_i32()
+    let value = "$angle deg"
+    label(app, value, 315 - text_width(app, value, 18), 444, 18, PAPER)
+    raylib.C.draw_line(46, 505, 315, 505, move RULE)
+    let prev = moth_v(0.0, 0.0)
+    for i in 0..=135 {
+        let t = raylib.C.wrap(time - 3.0 + i.to_f32()/45.0, 0.0, MOTH_LOOP)
+        let angle_at_t = moth_angle(moth_pose(t), 0.0, 0.0)
+        let cur = moth_v(46.0 + i.to_f32()*2.0, 505.0 - angle_at_t*25.0)
+        if i > 0 { raylib.C.draw_line_ex(move prev, move cur, 2.0, move RED) }
+        prev = cur
+    }
+    raylib.C.draw_circle_v(move prev, 4.0, move PAPER)
+}
+
+priv fn moth_timeline(app: Studio, time: f32, speed: i32, paused: bool) needs { raylib.C } {
+    if paused {
+        raylib.C.draw_triangle(move moth_v(49.0, 583.0), move moth_v(49.0, 603.0), move moth_v(67.0, 593.0), move HOT)
+    } else {
+        raylib.C.draw_rectangle(49, 583, 6, 20, move HOT)
+        raylib.C.draw_rectangle(60, 583, 6, 20, move HOT)
+    }
+    let rates = ["0.25x", "0.5x", "1.0x", "1.5x", "2.0x"]
+    label(app, rates[speed.to_u64()], 90, 584, 20, PAPER)
+    let end = (time*100.0 + 0.5).to_i32()
+    raylib.C.draw_rectangle(186, 592, 900, 2, move RULE)
+    raylib.C.draw_rectangle(186, 592, end, 2, move RED)
+    for i in 0..=90 {
+        let x = i.to_i32()*10
+        let h: i32 = if i%10 == 0 { 11 } else { 4 }
+        raylib.C.draw_rectangle(186 + x, 591 - h, 1, h, move (if x <= end { HOT } else { GRAY }))
+    }
+    raylib.C.draw_circle(186 + end, 593, 6.5, move PAPER)
+    let ticks = (time*10.0 + 0.0005).to_i32()
+    let secs = ticks/10
+    let tenth = ticks%10
+    label(app, "${secs}.${tenth} / 9.0s", 1120, 584, 19, PAPER)
+}
+
+priv fn animation(app: Studio) needs { raylib.C } {
+    let fore = moth_texture(true)
+    defer raylib.C.unload_texture(move fore)
+    let hind = moth_texture(false)
+    defer raylib.C.unload_texture(move hind)
+    let time: f32 = 0.0
+    let speed: i32 = 2
+    let rates: [f32; 5] = [0.25, 0.5, 1.0, 1.5, 2.0]
+    let paused = false
+    let dragging = false
+    let frame: i32 = 0
+    while running(app, frame) {
+        let dt = step(app)
+        let mx = raylib.C.get_mouse_x()
+        let my = raylib.C.get_mouse_y()
+        if raylib.C.is_key_pressed(raylib.KEY_SPACE) { paused = !paused }
+        if raylib.C.is_key_pressed(raylib.KEY_UP) && speed < 4 { speed += 1 }
+        if raylib.C.is_key_pressed(raylib.KEY_DOWN) && speed > 0 { speed -= 1 }
+        if raylib.C.is_mouse_button_pressed(raylib.MOUSE_BUTTON_LEFT) && my >= 568 && my < 620 {
+            if mx >= 38 && mx < 76 { paused = !paused }
+            if mx >= 76 && mx < 164 { speed = (speed + 1)%5 }
+            if mx >= 178 && mx < 1095 { dragging = true }
+        }
+        if !raylib.C.is_mouse_button_down(raylib.MOUSE_BUTTON_LEFT) { dragging = false }
+        if dragging { time = raylib.C.clamp((mx.to_f32() - 186.0)/100.0, 0.0, MOTH_LOOP) }
+        let pose = moth_pose(time)
+        open_page()
+        moth_sky(pose)
+        for side in MOTH_SIDES {
+            moth_wing(pose, hind, side, false)
+            moth_wing(pose, fore, side, true)
+        }
+        moth_body(pose)
+        moth_caption(app, time)
+        moth_timeline(app, time, speed, paused)
+        close_page(app, frame, "04", "animation", "space   play / pause     up / down   speed     drag   scrub")
+        if !paused && !dragging { time = raylib.C.wrap(time + dt*rates[speed.to_u64()], 0.0, MOTH_LOOP) }
+        frame += 1
+    }
+}

@@ -1,0 +1,141 @@
+namespace studies
+
+// The host alone runs the simulation. The guest sends an absolute lane and
+// receives full snapshots, including trails. A lost datagram costs one frame.
+// Restrict play to a trusted LAN. This little protocol has no authentication.
+priv const RUSH_PORT: u16 = 24772
+
+priv fn rush_header(state: bool, frame: i32) -> std.bytes.Bytes {
+    let packet = std.bytes.Bytes.with_capacity(128)
+    packet.push_str(if state { "SR1S" } else { "SR1K" })
+    packet.push_u32_le(frame.to_u32())
+    packet
+}
+
+priv fn rush_write_pilot(mut packet: std.bytes.Bytes, p: RushPilot) {
+    packet.push_byte(p.lane)
+    packet.push_byte(p.score)
+    packet.push_byte(p.flash)
+    packet.push_bytes(p.trail)
+}
+
+priv fn rush_encode(race: RushRace, frame: i32) -> std.bytes.Bytes {
+    let packet = rush_header(true, frame)
+    packet.push_u16_le(race.tick.to_u16())
+    packet.push_bytes(race.sparks)
+    rush_write_pilot(mut packet, race.red)
+    rush_write_pilot(mut packet, race.white)
+    packet
+}
+
+priv fn rush_read_pilot(mut p: RushPilot, data: [u8]) -> bool {
+    if data[0] > 2 || data[1] > RUSH_GOAL || data[2] > 48 { return false }
+    p.lane = data[0]
+    p.score = data[1]
+    p.flash = data[2]
+    for i in 0..48 {
+        if data[3+i] > 96 { return false }
+        p.trail[i] = data[3+i]
+    }
+    true
+}
+
+priv fn rush_accept(mut race: RushRace, mut serial: u32, host: bool, data: [u8]) -> bool {
+    if data.len() != (if host { 9 } else { 120 }) { return false }
+    let kind = if host { "SR1K" } else { "SR1S" }
+    for i in 0..4 {
+        if data[i] != kind.byte(i) { return false }
+    }
+    let seq = std.bytes.load_u32_le(data, 4)
+    if seq <= serial { return false }
+    if host {
+        if data[8] > 2 { return false }
+        race.white.lane = data[8]
+    } else {
+        let next = rush_race()
+        next.tick = std.bytes.load_u16_le(data, 8).to_i32()
+        if next.tick >= 360 { return false }
+        for i in 0..8 {
+            if data[10+i] > 2 { return false }
+            next.sparks[i] = data[10+i]
+        }
+        if !rush_read_pilot(mut next.red, data[18..69]) ||
+            !rush_read_pilot(mut next.white, data[69..120]) { return false }
+        race = next
+    }
+    serial = seq
+    true
+}
+
+priv fn rush_link(app: Studio, host: bool, server: std.sys.SocketAddr)
+    needs { raylib.C, std.sys.Net, std.sys.Stdio } fails { std.sys.IoError } {
+    let socket = std.sys.Net.socket(.V4, .Datagram)?
+    defer std.sys.Net.close(move socket) catch {
+        std.sys.IoError { .. } => std.sys.Stdio.eprintln("Failed to close the game socket")
+    }
+    if host { std.sys.Net.bind(socket, server)? }
+    std.sys.Net.set_nonblocking(socket, true)?
+
+    let race = rush_race()
+    let peer = server
+    let serial: u32 = 0
+    let silence: f32 = 0.0
+    let elapsed: f32 = 0.0
+    let guest_lane: u8 = 2
+    let output = speaker(app)
+    defer finish_audio(app, move output)
+    let fx = Effects {}
+    let scores: [u8; 2] = [0; 2]
+    let frame: i32 = 0
+    let bytes = std.bytes.Bytes.with_capacity(128)
+    while running(app, frame) {
+        let dt = step(app)
+        // Keep the frame responsive even with a full receive queue.
+        for _ in 0..32 {
+            bytes.clear()
+            let info = std.sys.Net.recv_from(socket, mut bytes, 128) catch {
+                std.sys.IoError { .. } => break
+            }
+            if (!host || serial != 0) && info.addr != peer { continue }
+            if rush_accept(mut race, mut serial, host, bytes) {
+                peer = info.addr
+                silence = 0.0
+            }
+        }
+        silence += dt
+        if silence > 2.0 { serial = 0 }
+        if host {
+            if raylib.C.is_key_pressed(raylib.KEY_R) { race = rush_race() }
+            race.red.lane = rush_keys(race.red.lane, true)
+            if serial > 0 {
+                rush_update(mut race, mut elapsed, dt, false)
+                let packet = rush_encode(race, frame + 1)
+                let _ = std.sys.Net.send_to(socket, peer, packet)?
+            }
+        } else {
+            guest_lane = rush_keys(guest_lane, false)
+            let packet = rush_header(false, frame + 1)
+            packet.push_byte(guest_lane)
+            let _ = std.sys.Net.send_to(socket, server, packet)?
+        }
+        let status = if serial != 0 { "" } else if host { "waiting for player 2" } else { "joining host" }
+        rush_chime(app, mut output, mut fx, race, mut scores)
+        rush_draw(app, frame, race, if host { "host" } else { "guest" }, status)
+        frame += 1
+    }
+}
+
+priv fn rush_network(app: Studio) needs { raylib.C, std.sys.Net, std.sys.Stdio } {
+    let host = app.args.contains("--host")
+    let ip = if host { std.sys.Ipv4Addr.UNSPECIFIED } else {
+        std.sys.Ipv4Addr.parse(option_value(app.args, "--join")) catch {
+            std.Malformed { .. } => {
+                std.sys.Stdio.eprintln("Pass the host IPv4 address after --join")
+                return
+            }
+        }
+    }
+    rush_link(app, host, std.sys.SocketAddr.v4(ip, RUSH_PORT)) catch {
+        std.sys.IoError { .. } => std.sys.Stdio.eprintln("Cannot open game connection on UDP port $RUSH_PORT")
+    }
+}

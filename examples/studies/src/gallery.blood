@@ -1,0 +1,81 @@
+namespace studies
+
+priv const STUDIES: [str; 6] = ["shader", "8080", "ui", "animation", "multiplayer", "mandelbrot"]
+
+priv fn study_index(args: [str]) -> i32 {
+    for i in 0..6 {
+        let flag = "--${STUDIES[i]}"
+        for arg in args { if arg == flag { return i.to_i32() } }
+    }
+    -1
+}
+
+priv fn show_study(app: Studio, index: i32) needs { raylib.C, std.sys.Fs, std.sys.Net, std.sys.Stdio } {
+    match index {
+        0 => liquid(app)
+        1 => arcade(app)
+        2 => beats(app)
+        3 => animation(app)
+        4 => multiplayer(app)
+        5 => mandelbrot(app)
+        _ => {}
+    }
+}
+
+priv fn gallery(app: Studio) needs { raylib.C, std.sys.Fs, std.sys.Net, std.sys.Stdio } {
+    let posters: Vec<raylib.Texture> = []
+    let names = ["Liquid Ruby", "Plasma", "Pulse", "Night Flight", "Solar Rush", "Mandelbrot"]
+    for slug in STUDIES {
+        let poster = provide { std.mem.Arena } {
+            raylib.C.load_texture(cstr(asset_path("../media/$slug.png")))
+        }
+        expect(raylib.C.is_texture_valid(move poster))
+        raylib.C.gen_texture_mipmaps(mut poster)
+        raylib.C.set_texture_filter(move poster, raylib.TEXTURE_FILTER_TRILINEAR)
+        posters.push(poster)
+    }
+    let current: i32 = 0
+    let frame: i32 = 0
+    while running(app, frame) {
+        let launch = raylib.C.is_key_pressed(raylib.KEY_ENTER)
+        if raylib.C.is_key_pressed(raylib.KEY_LEFT) { current = (current + 5)%6 }
+        if raylib.C.is_key_pressed(raylib.KEY_RIGHT) { current = (current + 1)%6 }
+        if raylib.C.is_key_pressed(raylib.KEY_DOWN) || raylib.C.is_key_pressed(raylib.KEY_UP) { current = (current + 3)%6 }
+        let mouse = raylib.C.get_mouse_position()
+        let delta = raylib.C.get_mouse_delta()
+        let click = raylib.C.is_mouse_button_pressed(raylib.MOUSE_BUTTON_LEFT)
+        open_page()
+        for i in 0..6 {
+            let n = i.to_i32()
+            let x = 44 + (n%3)*406
+            let y = 110 + (n/3)*268
+            let tile = raylib.Rectangle { x: x.to_f32(), y: y.to_f32(), width: 380.0, height: 224.0 }
+            if (click || delta.x != 0.0 || delta.y != 0.0) && raylib.C.check_collision_point_rec(move mouse, move tile) {
+                current = n
+                launch = click
+            }
+            if raylib.C.is_key_pressed(raylib.KEY_ONE + n) {
+                current = n
+                launch = true
+            }
+            let source = raylib.Rectangle { x: 0.0, y: 76.0, width: 1280.0, height: 568.0 }
+            let dest = raylib.Rectangle { x: tile.x, y: tile.y, width: 380.0, height: 169.0 }
+            raylib.C.draw_texture_pro(move posters[i], move source, move dest, move raylib.C.vector2_zero(), 0.0, move raylib.WHITE)
+            let accent = if current == n { RED } else { RULE }
+            raylib.C.draw_rectangle_lines(x - 1, y - 1, 382, 171, move accent)
+            raylib.C.draw_rectangle(x, y + 184, 38, 29, move accent)
+            label(app, "0${n+1}", x + 8, y + 189, 19, if current == n { INK } else { PAPER })
+            label(app, names[i], x + 54, y + 187, 23, PAPER)
+            let slug = STUDIES[i]
+            if n != 5 { label(app, slug, x + 380 - text_width(app, slug, 17), y + 190, 17, GRAY) }
+        }
+        close_page(app, frame, "", "examples", "arrows   select     enter   open     1 - 6   jump to example")
+        if launch && app.limit == 0 {
+            raylib.C.poll_input_events()
+            show_study(app, current)
+            raylib.C.poll_input_events()
+        }
+        frame += 1
+    }
+    for poster in posters { raylib.C.unload_texture(move poster) }
+}

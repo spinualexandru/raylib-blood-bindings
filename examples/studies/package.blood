@@ -1,0 +1,5 @@
+Package {
+    name: "studies"
+    entry: "studies.main"
+    deps: [Dep { name: "raylib", allow_ffi: true }]
+}

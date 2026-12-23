@@ -1,0 +1,181 @@
+namespace studies
+
+// The board clocks the CPU at 2 MHz. RST 1 wakes the cartridge on each
+// vertical blank. Its HLT yields any cycles left before the next interrupt.
+priv struct Plasma {
+    cpu: I8080
+    ticks: i32 = 0
+    paused: bool = false
+    // Freeze a sample mid-frame so the monitor shows more than the HLT loop.
+    pc: u16 = 0
+    sp: u16 = 0
+    regs: [u8; 8] = [0; 8]
+    flags: u8 = 0
+}
+
+priv fn plasma_sample(mut board: Plasma) {
+    board.pc = board.cpu.pc
+    board.sp = board.cpu.sp
+    board.regs = board.cpu.r
+    board.flags = board.cpu.flags
+}
+
+// While paused, advance to the next opcode. Interrupt acknowledge takes
+// one step of its own, so it is possible to inspect the return address.
+priv fn plasma_single_step(mut board: Plasma, keys: u8) {
+    board.cpu.input[1] = keys
+    if board.cpu.halted {
+        let _ = i8080_interrupt(mut board.cpu, 1)
+        board.ticks += 1
+    } else {
+        let _ = i8080_tick(mut board.cpu)
+    }
+    plasma_sample(mut board)
+}
+
+priv fn plasma_tick(mut board: Plasma, keys: u8) {
+    board.cpu.input[1] = keys
+    let cycles = i8080_interrupt(mut board.cpu, 1)
+    let sample = 100 + (board.ticks%75)*53
+    while !board.cpu.halted && cycles < 2000000/60 {
+        if board.ticks%9 == 0 && cycles >= sample {
+            plasma_sample(mut board)
+            sample = 40000
+        }
+        cycles += i8080_tick(mut board.cpu)
+    }
+    board.ticks += 1
+}
+
+priv fn plasma_controls(board: Plasma, auto: bool) -> u8 needs { raylib.C } {
+    if auto {
+        // Sweep across the board. Prioritize a cell approaching the cannon.
+        let aim = 32 + (board.ticks%122 - 61).abs()
+        let nearest: i32 = 90
+        for i in 0..7 {
+            let at = 0x2020 + i*2
+            let x = board.cpu.mem[at].to_i32()
+            if x > 40 && x < nearest {
+                nearest = x
+                aim = board.cpu.mem[at+1].to_i32()
+            }
+        }
+        let y = board.cpu.mem[0x2000].to_i32()
+        return if y > aim { 5 } else if y < aim { 6 } else { 4 }
+    }
+    let keys: u8 = 0
+    if raylib.C.is_key_down(raylib.KEY_UP) { keys |= 1 }
+    if raylib.C.is_key_down(raylib.KEY_DOWN) { keys |= 2 }
+    if raylib.C.is_key_down(raylib.KEY_SPACE) { keys |= 4 }
+    keys
+}
+
+priv fn plasma_hex(value: u16, count: i32) -> str {
+    let digits = "0123456789ABCDEF"
+    let text = ""
+    for i in 0..count {
+        let n = ((value >> (4*(count - i - 1)).to_u16()) & 15).to_u64()
+        text.push(digits[n..n+1])
+    }
+    text
+}
+
+priv fn plasma_register(app: Studio, x: i32, y: i32, name: str, value: u16) needs { raylib.C } {
+    label(app, name, x, y, 18, GRAY)
+    label(app, plasma_hex(value, 4), x+45, y, 18, PAPER)
+}
+
+priv fn plasma_panel(app: Studio, board: Plasma) needs { raylib.C } {
+    title(app, "PLASMA", 913, 94, 114, RED)
+    label(app, "intel 8080", 918, 215, 19, PAPER)
+    let rom = "512 B ROM"
+    label(app, rom, 1236 - text_width(app, rom, 19), 215, 19, GRAY)
+    raylib.C.draw_rectangle(918, 259, 318, 1, move RULE)
+    let r = board.regs
+    plasma_register(app, 918, 284, "PC", board.pc)
+    plasma_register(app, 1148, 284, "SP", board.sp)
+    plasma_register(app, 918, 321, "AF", r[7].to_u16()*256 + board.flags.to_u16())
+    plasma_register(app, 1148, 321, "BC", r[0].to_u16()*256 + r[1].to_u16())
+    plasma_register(app, 918, 358, "DE", r[2].to_u16()*256 + r[3].to_u16())
+    plasma_register(app, 1148, 358, "HL", r[4].to_u16()*256 + r[5].to_u16())
+    raylib.C.draw_rectangle(918, 401, 318, 1, move RULE)
+    label(app, "program memory", 918, 424, 18, PAPER)
+    let status = if board.paused { "paused" } else { "live" }
+    let right = 1236 - text_width(app, status, 17)
+    raylib.C.draw_circle(right-13, 434, 4.0, move (if board.paused { GRAY } else { HOT }))
+    label(app, status, right, 425, 17, GRAY)
+    let base = board.pc.to_u64() & 0xfff0
+    for i in 0..4 {
+        let y = 472 + i.to_i32()*38
+        let offset = base + 4*i
+        label(app, plasma_hex(offset.to_u16(), 4), 918, y, 18, GRAY)
+        for j in 0..4 {
+            let addr = (offset + j).to_u16()
+            let x = 1030 + j.to_i32()*58
+            let active = addr == board.pc
+            if active { raylib.C.draw_rectangle(x-9, y-7, 42, 33, move HOT) }
+            let v = board.cpu.mem[addr.to_u64()]
+            label(app, plasma_hex(v.to_u16(), 2), x, y, 18, if active { INK } else { PAPER })
+        }
+    }
+}
+
+priv fn arcade(app: Studio) needs { raylib.C, std.sys.Fs } {
+    let rom = std.sys.Fs.read(asset_path("../rom/plasma.rom")) ?? []
+    expect(rom.len() == 512)
+    let board = Plasma { cpu: i8080(rom) }
+    let screen = raylib.C.load_render_texture(208, 130)
+    expect(raylib.C.is_render_texture_valid(move screen))
+    defer raylib.C.unload_render_texture(move screen)
+    // Render targets have a bottom-left origin. Flip once during the 4x blit.
+    let src = raylib.Rectangle { x: 0.0, y: 0.0, width: 208.0, height: -130.0 }
+    let dst = raylib.Rectangle { x: 44.0, y: 100.0, width: 832.0, height: 520.0 }
+    let output = speaker(app)
+    defer finish_audio(app, move output)
+    let fx = Effects {}
+    let frame: i32 = 0
+    let elapsed: f32 = 0.0
+    while running(app, frame) {
+        if raylib.C.is_key_pressed(raylib.KEY_R) { board = Plasma { cpu: i8080(rom) } }
+        if board.ticks == 0 { plasma_tick(mut board, 0) }
+        if raylib.C.is_key_pressed(raylib.KEY_P) {
+            board.paused = !board.paused
+            plasma_sample(mut board)
+        }
+        if raylib.C.is_key_pressed(raylib.KEY_N) {
+            board.paused = true
+            let keys = plasma_controls(board, app.auto)
+            plasma_single_step(mut board, keys)
+        }
+        let cooldown = board.cpu.mem[0x2005]
+        let score = board.cpu.mem[0x2002]
+        let lives = board.cpu.output[2]
+        if !board.paused {
+            elapsed += step(app)*60.0
+            while elapsed >= 1.0 {
+                let keys = plasma_controls(board, app.auto)
+                plasma_tick(mut board, keys)
+                elapsed -= 1.0
+            }
+        }
+        if board.cpu.mem[0x2005] > cooldown { fx.ages[0] = 0 }
+        if board.cpu.mem[0x2002] != score { fx.ages[1] = 0 }
+        if board.cpu.output[2] < lives { fx.ages[2] = 0 }
+        mix_audio(app, mut output) { count => fx_block(mut fx, count) }
+        raylib.C.begin_texture_mode(move screen)
+        plasma_video(board)
+        raylib.C.end_texture_mode()
+        open_page()
+        raylib.C.draw_texture_pro(move screen.texture, move src, move dst, move raylib.C.vector2_zero(), 0.0, move raylib.WHITE)
+        let flash = board.cpu.mem[0x2007]
+        if flash > 0 { raylib.C.draw_rectangle(44, 100, 832, 520, move raylib.C.fade(move RED, 0.035*flash.to_f32())) }
+        plasma_panel(app, board)
+        if board.cpu.output[2] == 0 {
+            raylib.C.draw_rectangle(44, 100, 832, 520, move raylib.C.fade(move INK, 0.76))
+            title(app, "GAME OVER", 272, 293, 85, PAPER)
+            label(app, "press r to retry", 360, 393, 20, HOT)
+        }
+        close_page(app, frame, "02", "8080 arcade", "up / down   move     space   fire     p   pause     n   step     r   restart")
+        frame += 1
+    }
+}

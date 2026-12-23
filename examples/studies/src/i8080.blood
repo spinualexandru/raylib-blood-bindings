@@ -1,0 +1,309 @@
+// Intel 8080 with 64 KiB of memory, separate input/output ports and RST interrupts.
+// The instruction decoder returns elapsed T-states. See the Intel 8080 Assembly
+// Language Programming Manual, rev. C, for the instruction and flag definitions.
+namespace studies
+
+priv struct I8080 {
+    // Register codes 0..7 encode B, C, D, E, H, L, [HL], A respectively.
+    r: [u8; 8] = [0; 8]
+    flags: u8 = 2
+    pc: u16 = 0
+    sp: u16 = 0
+    halted: bool = false
+    enabled: bool = false
+    enabling: bool = false
+    input: [u8; 256] = [0; 256]
+    output: [u8; 256] = [0; 256]
+    mem: Vec<u8>
+    rom_size: u64
+}
+
+priv fn i8080(rom: [u8]) -> I8080 {
+    assert rom.len() <= 65536
+    let mem = Vec.zeroed_u8(65536)
+    mem.copy_from_slice(0, rom, 0, rom.len())
+    I8080 { mem, rom_size: rom.len() }
+}
+
+priv fn I8080.store(mut c: I8080, address: u16, value: u8) {
+    if address.to_u64() >= c.rom_size { c.mem[address.to_u64()] = value }
+}
+
+@overflow(wrap)
+priv fn I8080.fetch(mut c: I8080) -> u8 {
+    let v = c.mem[c.pc.to_u64()]
+    c.pc += 1
+    v
+}
+
+priv fn I8080.word(mut c: I8080) -> u16 {
+    let low = c.fetch().to_u16()
+    low | (c.fetch().to_u16() << 8)
+}
+
+priv fn I8080.pair(c: I8080, p: u8) -> u16 {
+    if p == 3 { return c.sp }
+    let i = p.to_u64()*2
+    (c.r[i].to_u16() << 8) | c.r[i+1].to_u16()
+}
+
+priv fn I8080.set_pair(mut c: I8080, p: u8, value: u16) {
+    if p == 3 {
+        c.sp = value
+        return
+    }
+    let i = p.to_u64()*2
+    c.r[i] = (value >> 8).to_u8()
+    c.r[i+1] = value.to_u8()
+}
+
+priv fn I8080.read(c: I8080, reg: u8) -> u8 {
+    if reg == 6 { c.mem[c.pair(2).to_u64()] } else { c.r[reg.to_u64()] }
+}
+
+priv fn I8080.write(mut c: I8080, reg: u8, v: u8) {
+    if reg == 6 {
+        let address = c.pair(2)
+        c.store(address, v)
+    } else { c.r[reg.to_u64()] = v }
+}
+
+@overflow(wrap)
+priv fn I8080.push(mut c: I8080, value: u16) {
+    c.sp -= 2
+    c.store(c.sp + 1, (value >> 8).to_u8())
+    c.store(c.sp, value.to_u8())
+}
+
+@overflow(wrap)
+priv fn I8080.pop(mut c: I8080) -> u16 {
+    let v = c.mem[c.sp.to_u64()].to_u16() | (c.mem[(c.sp + 1).to_u64()].to_u16() << 8)
+    c.sp += 2
+    v
+}
+
+// Interrupts supplied by the arcade board are single-byte restart instructions.
+priv fn i8080_interrupt(mut cpu: I8080, vector: u8) -> i32 {
+    if !cpu.enabled || cpu.enabling { return 0 }
+    cpu.enabled = false
+    cpu.halted = false
+    cpu.push(cpu.pc)
+    cpu.pc = (vector & 7).to_u16()*8
+    11
+}
+
+// Flags are packed as S Z 0 AC 0 P 1 CY, exactly as PUSH PSW sees them.
+priv fn I8080.set_flags(mut c: I8080, v: u8, ac: bool, cy: bool) {
+    let p = v ^ (v >> 4)
+    p = p ^ (p >> 2)
+    p = p ^ (p >> 1)
+    c.flags = (v & 128) | 2
+    if v == 0 { c.flags |= 64 }
+    if ac { c.flags |= 16 }
+    if (p & 1) == 0 { c.flags |= 4 }
+    if cy { c.flags |= 1 }
+}
+
+priv fn I8080.condition(c: I8080, code: u8) -> bool {
+    let masks: [u8; 4] = [64, 1, 4, 128]
+    ((c.flags & masks[(code >> 1).to_u64()]) != 0) == ((code & 1) != 0)
+}
+
+@overflow(wrap)
+priv fn I8080.alu(mut c: I8080, operation: u8, operand: u8) {
+    let a = c.r[7]
+    let carry = (c.flags & operation & 1).to_u16()
+    if operation <= 1 { // ADD, ADC
+        let full = a.to_u16() + operand.to_u16() + carry
+        c.r[7] = full.to_u8()
+        c.set_flags(c.r[7], ((a ^ operand ^ c.r[7]) & 16) != 0, full > 255)
+    } else if operation <= 3 || operation == 7 { // SUB, SBB, CMP
+        // Subtraction complements the final carry but not the half carry.
+        let sub = operand.to_u16() + (if operation == 3 { carry } else { 0 })
+        let v = (a.to_u16() - sub).to_u8()
+        c.set_flags(v, ((a ^ operand ^ v) & 16) == 0, a.to_u16() < sub)
+        if operation != 7 { c.r[7] = v }
+    } else {
+        c.r[7] = match operation { 4 => a & operand, 5 => a ^ operand, _ => a | operand }
+        c.set_flags(c.r[7], operation == 4 && ((a | operand) & 8) != 0, false)
+    }
+}
+
+@overflow(wrap)
+priv fn I8080.adjust(mut c: I8080) {
+    let a = c.r[7]
+    let cy = (c.flags & 1) != 0 || a > 0x99
+    let adjust: u8 = if (a & 15) > 9 || (c.flags & 16) != 0 { 6 } else { 0 }
+    if cy { adjust += 0x60 }
+    c.r[7] = a + adjust
+    c.set_flags(c.r[7], ((a ^ c.r[7]) & 16) != 0, cy)
+}
+
+// The low quadrant shares three-bit register and two-bit pair fields.
+@overflow(wrap)
+priv fn I8080.low(mut c: I8080, op: u8, reg: u8, pair: u8) -> i32 {
+    let low = op & 7
+    if low == 0 { return 4 } // NOP, including its aliases
+    if low == 1 {
+        if (op & 8) == 0 { // LXI
+            let imm = c.word()
+            c.set_pair(pair, imm)
+        } else { // DAD
+            let sum = c.pair(2).to_u32() + c.pair(pair).to_u32()
+            c.set_pair(2, sum.to_u16())
+            c.flags = (c.flags & 254) | (sum >> 16).to_u8()
+        }
+        return 10
+    }
+    if low == 2 {
+        let address = if pair < 2 { c.pair(pair) } else { c.word() }
+        if pair == 2 { // SHLD, LHLD
+            if (op & 8) == 0 {
+                c.store(address, c.r[5])
+                c.store(address + 1, c.r[4])
+            } else {
+                c.r[5] = c.mem[address.to_u64()]
+                c.r[4] = c.mem[(address + 1).to_u64()]
+            }
+            return 16
+        }
+        if (op & 8) == 0 { c.store(address, c.r[7]) } // STAX, STA
+        else { c.r[7] = c.mem[address.to_u64()] } // LDAX, LDA
+        return if pair < 2 { 7 } else { 13 }
+    }
+    if low == 3 { // INX, DCX
+        let v = c.pair(pair)
+        c.set_pair(pair, if (op & 8) == 0 { v + 1 } else { v - 1 })
+        return 5
+    }
+    if low == 4 || low == 5 { // INR, DCR
+        let original = c.read(reg)
+        let result = if low == 4 { original + 1 } else { original - 1 }
+        c.write(reg, result)
+        let ac = if low == 4 { (original & 15) == 15 } else { (original & 15) != 0 }
+        c.set_flags(result, ac, (c.flags & 1) != 0)
+        return if reg == 6 { 10 } else { 5 }
+    }
+    if low == 6 { // MVI
+        let imm = c.fetch()
+        c.write(reg, imm)
+        return if reg == 6 { 10 } else { 7 }
+    }
+    if reg < 4 { // RLC, RRC, RAL, RAR
+        let a = c.r[7]
+        let right = (reg & 1) != 0
+        let out = if right { a & 1 } else { a >> 7 }
+        let bit = if reg < 2 { out } else { c.flags & 1 }
+        c.flags = (c.flags & 254) | out
+        c.r[7] = if right { (a >> 1) | (bit << 7) } else { (a << 1) | bit }
+    } else if reg == 4 { c.adjust() }
+    else if reg == 5 { c.r[7] ^= 255 } // CMA
+    else if reg == 6 { c.flags |= 1 } // STC
+    else { c.flags ^= 1 } // CMC
+    4
+}
+
+priv fn I8080.high(mut c: I8080, op: u8, field: u8, pair: u8) -> i32 {
+    let low = op & 7
+    if low == 0 { // conditional RET
+        if !c.condition(field) { return 5 }
+        c.pc = c.pop()
+        return 11
+    }
+    if low == 1 {
+        if (op & 8) == 0 { // POP
+            let value = c.pop()
+            if pair == 3 {
+                c.r[7] = (value >> 8).to_u8()
+                c.flags = (value.to_u8() & 0xd5) | 2
+            } else { c.set_pair(pair, value) }
+            return 10
+        }
+        if pair < 2 { // RET and its 0xd9 alias
+            c.pc = c.pop()
+            return 10
+        }
+        if pair == 2 { c.pc = c.pair(2) } // PCHL
+        else { c.sp = c.pair(2) } // SPHL
+        return 5
+    }
+    if low == 2 { // conditional JMP
+        let to = c.word()
+        if c.condition(field) { c.pc = to }
+        return 10
+    }
+    if low == 3 {
+        if field < 2 { // JMP and its 0xcb alias
+            c.pc = c.word()
+            return 10
+        }
+        if field < 4 { // OUT, IN
+            let port = c.fetch().to_u64()
+            if field == 2 { c.output[port] = c.r[7] }
+            else { c.r[7] = c.input[port] }
+            return 10
+        }
+        if field == 4 { // XTHL
+            let v = c.pop()
+            c.push(c.pair(2))
+            c.set_pair(2, v)
+            return 18
+        }
+        if field == 5 { // XCHG
+            let de = c.pair(1)
+            c.set_pair(1, c.pair(2))
+            c.set_pair(2, de)
+            return 4
+        }
+        c.enabled = false
+        c.enabling = field == 7 // EI takes effect after the following instruction
+        return 4
+    }
+    if low == 4 || (low == 5 && (op & 8) != 0) { // conditional and unconditional CALL
+        let to = c.word()
+        if low == 4 && !c.condition(field) { return 11 }
+        c.push(c.pc)
+        c.pc = to
+        return 17
+    }
+    if low == 5 { // PUSH
+        let value = if pair == 3 { (c.r[7].to_u16() << 8) | c.flags.to_u16() } else { c.pair(pair) }
+        c.push(value)
+        return 11
+    }
+    if low == 6 { // immediate ALU
+        let v = c.fetch()
+        c.alu(field, v)
+        return 7
+    }
+    c.push(c.pc) // RST
+    c.pc = (op & 56).to_u16()
+    11
+}
+
+priv fn i8080_tick(mut c: I8080) -> i32 {
+    if c.halted { return 4 }
+    if c.enabling {
+        c.enabled = true
+        c.enabling = false
+    }
+    let op = c.fetch()
+    let src = op & 7
+    let dest = (op >> 3) & 7
+    let pair = dest >> 1
+    if op < 0x40 { return c.low(op, dest, pair) }
+    if op < 0x80 {
+        if op == 0x76 {
+            c.halted = true
+            return 7
+        }
+        let v = c.read(src)
+        c.write(dest, v)
+        return if src == 6 || dest == 6 { 7 } else { 5 }
+    }
+    if op < 0xc0 {
+        c.alu(dest, c.read(src))
+        return if src == 6 { 7 } else { 4 }
+    }
+    c.high(op, dest, pair)
+}

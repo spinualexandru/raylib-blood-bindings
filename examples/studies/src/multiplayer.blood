@@ -1,0 +1,131 @@
+namespace studies
+
+// Solar Rush. Each pilot automatically orbits a star. Steer between the
+// three tracks to intercept sparks before the other ship can collect them.
+priv const RUSH_GOAL: u8 = 16
+priv const RUSH_HZ: f32 = 120.0
+
+@derive(Copy)
+priv struct RushPilot {
+    lane: u8
+    score: u8
+    flash: u8
+    // Distance from the inner track at the last 48 simulation ticks.
+    trail: [u8; 48]
+}
+
+priv struct RushRace {
+    tick: i32
+    sparks: [u8; 8]
+    red: RushPilot
+    white: RushPilot
+}
+
+priv fn rush_pilot(lane: u8) -> RushPilot {
+    RushPilot { lane, score: 0, flash: 48, trail: [48*lane; 48] }
+}
+
+priv fn rush_race() -> RushRace {
+    RushRace {
+        tick: 0, sparks: [1, 0, 2, 1, 0, 2, 1, 2]
+        red: rush_pilot(0), white: rush_pilot(2)
+    }
+}
+
+priv fn rush_finished(race: RushRace) -> bool {
+    race.red.score == RUSH_GOAL || race.white.score == RUSH_GOAL
+}
+
+priv fn rush_angle(tick: i32, red: bool) -> i32 {
+    if red { (tick + 180)%360 } else { (360 - tick)%360 }
+}
+
+// One degree per tick. The two ships meet at 90 and 270 degrees, away
+// from the spark positions, so they cannot both collect the same spark.
+priv fn rush_advance(mut pilot: RushPilot, angle: i32, mut sparks: [u8]) {
+    // Approach the requested track with a bounded acceleration.
+    let radius = pilot.trail[0].to_i32()
+    let speed = radius - pilot.trail[1].to_i32()
+    let delta = pilot.lane.to_i32()*48 - radius
+    let target = std.num.clamp(if delta.abs() < 3 { delta } else { delta/3 }, -4, 4)
+    for i in 1..48 { pilot.trail[48 - i] = pilot.trail[47 - i] }
+    pilot.trail[0] = std.num.clamp(radius + std.num.clamp(target, speed - 1, speed + 1), 0, 96).to_u8()
+    if pilot.flash < 48 { pilot.flash += 1 }
+    if angle%45 != 22 { return }
+    let i = (angle/45).to_u64()
+    if (pilot.trail[0].to_i32() - sparks[i].to_i32()*48).abs() <= 15 {
+        pilot.score += 1
+        pilot.flash = 0
+        sparks[i] = (sparks[i] + 1 + (i%2).to_u8())%3
+    }
+}
+
+// Attract mode operates the same three switches as a player. Look just
+// far enough ahead to cross two tracks, occasionally missing a pickup.
+priv fn rush_bot(race: RushRace, red: bool) -> u8 {
+    let a = rush_angle(race.tick, red)
+    let next = if red { (a + 22)/45 } else { (a + 338)/45 }
+    let i = (next%8).to_u64()
+    let miss = if red { i%4 == 2 } else { i%3 == 0 }
+    (race.sparks[i] + if miss { 1 } else { 0 })%3
+}
+
+priv fn rush_update(mut race: RushRace, mut elapsed: f32, dt: f32, auto: bool) {
+    elapsed += dt*RUSH_HZ
+    while elapsed >= 1.0 {
+        elapsed -= 1.0
+        if rush_finished(race) { continue }
+        if auto {
+            race.red.lane = rush_bot(race, true)
+            race.white.lane = rush_bot(race, false)
+        }
+        race.tick = (race.tick + 1)%360
+        rush_advance(mut race.red, rush_angle(race.tick, true), mut race.sparks)
+        rush_advance(mut race.white, rush_angle(race.tick, false), mut race.sparks)
+    }
+}
+
+priv fn rush_keys(lane: u8, red: bool) -> u8 needs { raylib.C } {
+    let keys = if red { [raylib.KEY_A, raylib.KEY_S, raylib.KEY_D] }
+        else { [raylib.KEY_J, raylib.KEY_K, raylib.KEY_L] }
+    for i in 0..3 {
+        if raylib.C.is_key_pressed(keys[i]) { return i.to_u8() }
+    }
+    lane
+}
+
+priv fn rush_chime(app: Studio, mut output: Speaker, mut fx: Effects, race: RushRace, mut scores: [u8]) needs { raylib.C } {
+    let now = [race.red.score, race.white.score]
+    let tones: [f32; 5] = [329.63, 392.0, 440.0, 523.25, 587.33]
+    for i in 0..2 {
+        if now[i] > scores[i] {
+            fx.notes[i] = tones[(now[i]%5).to_u64()]*(if i == 0 { 1.0 } else { 1.5 })
+            fx.ages[i+3] = 0
+        }
+        scores[i] = now[i]
+    }
+    mix_audio(app, mut output) { count => fx_block(mut fx, count) }
+}
+
+priv fn multiplayer(app: Studio) needs { raylib.C, std.sys.Net, std.sys.Stdio } {
+    if app.args.contains("--host") || app.args.contains("--join") {
+        rush_network(app)
+        return
+    }
+    let race = rush_race()
+    let elapsed: f32 = 0.0
+    let output = speaker(app)
+    defer finish_audio(app, move output)
+    let fx = Effects {}
+    let scores: [u8; 2] = [0; 2]
+    let frame: i32 = 0
+    while running(app, frame) {
+        if raylib.C.is_key_pressed(raylib.KEY_R) { race = rush_race() }
+        race.red.lane = rush_keys(race.red.lane, true)
+        race.white.lane = rush_keys(race.white.lane, false)
+        rush_update(mut race, mut elapsed, step(app), app.auto)
+        rush_chime(app, mut output, mut fx, race, mut scores)
+        rush_draw(app, frame, race, "local", "")
+        frame += 1
+    }
+}

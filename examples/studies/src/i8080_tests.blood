@@ -1,0 +1,86 @@
+namespace studies
+
+test "8080 RST wakes HLT only after EI delay" {
+    let cpu = i8080([0xfb, 0x76, 0, 0, 0, 0, 0, 0, 0xc9])
+    assert i8080_tick(mut cpu) == 4
+    assert i8080_interrupt(mut cpu, 1) == 0
+    assert i8080_tick(mut cpu) == 7
+    assert cpu.halted
+    assert i8080_interrupt(mut cpu, 1) == 11
+    assert !cpu.halted && cpu.pc == 8 && cpu.sp == 65534
+    assert i8080_tick(mut cpu) == 10
+    assert cpu.pc == 2 && cpu.sp == 0
+}
+
+test "8080 decimal adjust, half carry, parity and flags on compare" {
+    let cpu = i8080([0x3e, 0x59, 0xc6, 0x41, 0x27, 0xfe, 0x01, 0x3e, 0x08, 0xe6, 0x01])
+    let _ = i8080_tick(mut cpu)
+    let _ = i8080_tick(mut cpu)
+    assert cpu.r[7] == 0x9a
+    let _ = i8080_tick(mut cpu)
+    assert cpu.r[7] == 0 && cpu.flags == 0x57
+    let _ = i8080_tick(mut cpu)
+    assert cpu.r[7] == 0 && cpu.flags == 0x87
+    let _ = i8080_tick(mut cpu)
+    let _ = i8080_tick(mut cpu)
+    assert cpu.r[7] == 0 && cpu.flags == 0x56
+}
+
+test "8080 conditional calls, memory operands, I/O and ROM write protection" {
+    let cpu = i8080([
+        0xdb, 1, 0x21, 0, 0x20, 0x77, 0x34, 0x7e, 0xca, 12, 0,
+        0xc4, 17, 0, 0xd3, 2, 0x76, 0x32, 0, 0, 0xc0
+    ])
+    cpu.input[1] = 8
+    for _ in 0..12 {
+        if cpu.halted { break }
+        let _ = i8080_tick(mut cpu)
+    }
+    assert cpu.halted && cpu.sp == 0
+    assert cpu.output[2] == 9 && cpu.mem[0x2000] == 9 && cpu.mem[0] == 0xdb
+}
+
+test "8080 address and stack rollover at the end of RAM" {
+    let cpu = i8080([])
+    cpu.pc = 65535
+    cpu.mem[65535] = 0x21
+    cpu.mem[0] = 0x34
+    cpu.mem[1] = 0x12
+    cpu.mem[2] = 0xe5
+    cpu.mem[3] = 0xd1
+    cpu.sp = 1
+    assert i8080_tick(mut cpu) == 10 && cpu.pc == 2
+    assert i8080_tick(mut cpu) == 11 && cpu.sp == 65535
+    assert cpu.mem[65535] == 0x34 && cpu.mem[0] == 0x12
+    assert i8080_tick(mut cpu) == 10 && cpu.sp == 1
+    assert cpu.r[2] == 0x12 && cpu.r[3] == 0x34
+}
+
+test "8080 PLASMA cartridge boots, fires, scores and loses shields without input" {
+    provide { raylib.C, std.sys.Host } {
+        let rom = std.sys.Fs.read(asset_path("../rom/plasma.rom")) ?? []
+        assert rom.len() == 512
+        let board = Plasma { cpu: i8080(rom) }
+        plasma_tick(mut board, 0)
+        assert board.cpu.halted && board.cpu.output[2] == 3 && board.cpu.mem[0x2000] == 65
+        for _ in 0..10 { plasma_tick(mut board, 2) }
+        assert board.cpu.mem[0x2000] == 75
+        plasma_tick(mut board, 4)
+        assert board.cpu.mem[0x2010] == 42
+        for _ in 0..10 { plasma_tick(mut board, 0) }
+        assert board.cpu.mem[0x2002] == 1 && board.cpu.mem[0x2010] == 0
+        for _ in 0..300 { plasma_tick(mut board, 0) }
+        assert board.cpu.output[2] == 0 && board.cpu.halted
+    }
+}
+
+test "8080 paused monitor follows an interrupt, return and input" {
+    let board = Plasma { cpu: i8080([0xfb, 0x76, 0xdb, 1, 0x76, 0, 0, 0, 0xc9]) }
+    plasma_tick(mut board, 0)
+    plasma_single_step(mut board, 0)
+    assert board.pc == 8 && board.sp == 65534
+    plasma_single_step(mut board, 0)
+    assert board.pc == 2 && board.sp == 0
+    plasma_single_step(mut board, 7)
+    assert board.pc == 4 && board.regs[7] == 7
+}

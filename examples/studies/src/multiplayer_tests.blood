@@ -1,0 +1,65 @@
+namespace studies
+
+test "orbital race collects once at each crossing and ends at sixteen" {
+    let race = rush_race()
+    let elapsed: f32 = 0.0
+    rush_update(mut race, mut elapsed, 0.2, false)
+    assert race.red.score == 1
+    assert race.sparks[4] == 1
+    assert race.white.score == 1
+    assert race.sparks[7] == 1
+    for _ in 0..360 { rush_update(mut race, mut elapsed, 1.0/30.0, true) }
+    assert rush_finished(race)
+    let tick = race.tick
+    rush_update(mut race, mut elapsed, 0.5, false)
+    assert race.tick == tick
+}
+
+test "orbital steering preserves trail and fixed step timing" {
+    let a = rush_race()
+    let b = rush_race()
+    let time: f32 = 0.0
+    a.red.lane = 2
+    b.red.lane = 2
+    rush_update(mut a, mut time, 0.25, false)
+    for _ in 0..15 { rush_update(mut b, mut time, 1.0/60.0, false) }
+    assert a.tick == b.tick
+    assert a.red.trail == b.red.trail
+    assert a.red.trail[0] == 96
+    assert a.red.trail[24] == 18
+    assert a.red.score == 0
+}
+
+test "orbital snapshots replicate complete positions and discard a stale sequence" {
+    let host = rush_race()
+    let client = rush_race()
+    let elapsed: f32 = 0.0
+    rush_update(mut host, mut elapsed, 2.25, true)
+    let serial: u32 = 0
+    let packet = rush_encode(host, 7)
+    assert rush_accept(mut client, mut serial, false, packet)
+    assert client.tick == host.tick && client.sparks == host.sparks
+    assert client.red.trail == host.red.trail && client.white.trail == host.white.trail
+    assert client.red.score == host.red.score && client.white.score == host.white.score
+    assert !rush_accept(mut client, mut serial, false, rush_encode(rush_race(), 6))
+    assert serial == 7 && client.tick == host.tick
+    assert !rush_accept(mut client, mut serial, false, [1, 2])
+    let bad = std.bytes.Bytes.into_vec(rush_encode(rush_race(), 8))
+    bad[119] = 97
+    assert !rush_accept(mut client, mut serial, false, bad)
+    assert client.tick == host.tick && serial == 7
+}
+
+test "orbital host accepts only valid lane packets" {
+    let race = rush_race()
+    let serial: u32 = 0
+    let packet = rush_header(false, 7)
+    packet.push_byte(0)
+    assert rush_accept(mut race, mut serial, true, packet)
+    assert race.white.lane == 0
+    let wrong = rush_header(false, 8)
+    wrong.push_byte(3)
+    assert !rush_accept(mut race, mut serial, true, wrong)
+    assert !rush_accept(mut race, mut serial, true, rush_encode(race, 9))
+    assert race.white.lane == 0 && serial == 7
+}

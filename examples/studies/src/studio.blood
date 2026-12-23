@@ -1,0 +1,173 @@
+namespace studies
+
+// Shared typography, controls and deterministic capture for the six studies.
+priv const INK: raylib.Color = raylib.Color { r: 9, g: 9, b: 9, a: 255 }
+priv const PAPER: raylib.Color = raylib.Color { r: 255, g: 243, b: 236, a: 255 }
+priv const RED: raylib.Color = raylib.Color { r: 220, g: 31, b: 58, a: 255 }
+priv const HOT: raylib.Color = raylib.Color { r: 255, g: 66, b: 88, a: 255 }
+priv const GRAY: raylib.Color = raylib.Color { r: 167, g: 162, b: 155, a: 255 }
+priv const RULE: raylib.Color = raylib.Color { r: 52, g: 48, b: 47, a: 255 }
+
+priv linear struct Studio {
+    mono: raylib.Font
+    display: raylib.Font
+    args: Vec<str>
+    auto: bool
+    menu: bool
+    shot: str
+    frames: str
+    limit: i32
+}
+
+priv fn option_value(args: [str], key: str) -> str {
+    for i in 0..args.len() {
+        if args[i] == key && i + 1 < args.len() { return args[i + 1].clone() }
+    }
+    ""
+}
+
+// Temporary C strings live only for the calls that consume them.
+priv fn cstr(text: str) -> std.ffi.CStr needs { std.mem.Arena } {
+    std.ffi.CStr.from_str(text) ?? c""
+}
+
+priv fn expect(condition: bool) { assert condition }
+
+priv fn asset_path(file: str) -> str needs { raylib.C } {
+    let path = "examples/assets/$file"
+    provide { std.mem.Arena } {
+        if raylib.C.file_exists(cstr(path)) { return path }
+    }
+    let .Some(dir) = raylib.C.get_application_directory() else { return path }
+    let base = dir.to_str() ?? ""
+    "$base../$path"
+}
+
+priv fn typeface(file: str, size: i32) -> raylib.Font needs { raylib.C } {
+    provide { std.mem.Arena } {
+        let path = cstr(asset_path(file))
+        expect(raylib.C.file_exists(path))
+        let font = raylib.C.load_font_ex(path, size, .None, 0)
+        expect(raylib.C.is_font_valid(move font))
+        raylib.C.set_texture_filter(move font.texture, raylib.TEXTURE_FILTER_BILINEAR)
+        font
+    }
+}
+
+priv fn studio(move args: Vec<str>) -> Studio needs { raylib.C } {
+    let shot = option_value(args, "--shot")
+    let frames = option_value(args, "--frames")
+    let at = std.num.parse_u64(option_value(args, "--at")) catch {
+        std.Malformed { .. } => 0
+        std.Overflow { .. } => 0
+    }
+    let limit: i32 = if !frames.is_empty() { 270 } else if !shot.is_empty() { std.num.min(at, 100000).to_i32() + 1 }
+        else if args.contains("--one-frame") { 1 } else { 0 }
+    let auto = limit > 0 || args.contains("--auto")
+    raylib.C.set_config_flags(raylib.FLAG_MSAA_4X_HINT)
+    raylib.C.init_window(1280, 720, c"Blood  /  raylib")
+    expect(raylib.C.is_window_ready())
+    let menu = args.contains("--gallery")
+    if menu { raylib.C.set_exit_key(raylib.KEY_NULL) }
+    if limit == 0 { raylib.C.set_target_fps(60) }
+    let mono = typeface("spacemono/SpaceMono-Regular.ttf", 40)
+    let display = typeface("anton/Anton-Regular.ttf", 144)
+    Studio { mono, display, args, auto, menu, shot, frames, limit }
+}
+
+priv fn finish_studio(move app: Studio) needs { raylib.C } {
+    let Studio { mono, display, .. } = app
+    raylib.C.unload_font(move display)
+    raylib.C.unload_font(move mono)
+    raylib.C.close_window()
+}
+
+priv fn running(app: Studio, frame: i32) -> bool needs { raylib.C } {
+    (app.limit == 0 || frame < app.limit) && !raylib.C.window_should_close() &&
+        !(app.menu && raylib.C.is_key_pressed(raylib.KEY_ESCAPE))
+}
+
+priv fn step(app: Studio) -> f32 needs { raylib.C } {
+    if app.limit > 0 { return 1.0/30.0 }
+    std.num.clamp(raylib.C.get_frame_time(), 0.001, 0.05)
+}
+
+priv fn label(app: Studio, text: str, x: i32, y: i32, size: i32, color: raylib.Color) needs { raylib.C } {
+    let position = raylib.Vector2 { x: x.to_f32(), y: (y - size/4).to_f32() }
+    provide { std.mem.Arena } {
+        raylib.C.draw_text_ex(move app.mono, cstr(text), move position, size.to_f32()*1.4, 0.0, move color)
+    }
+}
+
+priv fn text_width(app: Studio, text: str, size: i32) -> i32 needs { raylib.C } {
+    font_width(app.mono, text, size.to_f32()*1.4)
+}
+
+priv fn font_width(font: raylib.Font, text: str, size: f32) -> i32 needs { raylib.C } {
+    provide { std.mem.Arena } {
+        raylib.C.measure_text_ex(move font, cstr(text), size, 0.0).x.to_i32()
+    }
+}
+
+priv fn title(app: Studio, text: str, x: i32, y: i32, size: i32, color: raylib.Color) needs { raylib.C } {
+    let position = raylib.Vector2 { x: x.to_f32(), y: (y - size/5).to_f32() }
+    provide { std.mem.Arena } {
+        raylib.C.draw_text_ex(move app.display, cstr(text), move position, size.to_f32()*1.4, 0.0, move color)
+    }
+}
+
+priv fn open_page() needs { raylib.C } {
+    raylib.C.begin_drawing()
+    raylib.C.clear_background(move INK)
+}
+
+priv fn drop_mark(x: i32, y: i32) needs { raylib.C } {
+    raylib.C.draw_triangle(move raylib.Vector2 { x: x.to_f32(), y: (y - 19).to_f32() },
+        move raylib.Vector2 { x: (x - 10).to_f32(), y: (y - 2).to_f32() },
+        move raylib.Vector2 { x: (x + 10).to_f32(), y: (y - 2).to_f32() }, move RED)
+    raylib.C.draw_circle(x, y + 3, 11.3, move RED)
+}
+
+priv fn controls(app: Studio, help: str, menu: bool) needs { raylib.C } {
+    let x: i32 = 44
+    for binding in help.split("     ") {
+        let pair = binding.split("   ")
+        if pair.len() == 2 {
+            let width = text_width(app, pair[0], 18) + 18
+            raylib.C.draw_rectangle_lines(x, 666, width, 31, move RULE)
+            label(app, pair[0], x + 9, 672, 18, PAPER)
+            x += width + 10
+        }
+        let action = pair[pair.len() - 1]
+        label(app, action, x, 672, 18, GRAY)
+        x += text_width(app, action, 18) + 36
+    }
+    let esc = if app.menu && !menu { "esc   back" } else { "esc   exit" }
+    label(app, esc, 1236 - text_width(app, esc, 18), 672, 18, GRAY)
+}
+
+priv fn close_page(app: Studio, frame: i32, number: str, name: str, help: str) needs { raylib.C } {
+    raylib.C.draw_rectangle(0, 0, 1280, 76, move INK)
+    raylib.C.draw_rectangle(0, 644, 1280, 76, move INK)
+    raylib.C.draw_rectangle(44, 75, 1192, 1, move RULE)
+    raylib.C.draw_rectangle(44, 644, 1192, 1, move RULE)
+    drop_mark(56, 40)
+    title(app, "BLOOD", 76, 20, 38, RED)
+    label(app, "/", 182, 26, 22, GRAY)
+    label(app, "raylib", 216, 26, 22, PAPER)
+    label(app, name, 1112 - text_width(app, name, 21), 27, 21, PAPER)
+    raylib.C.draw_rectangle(1136, 23, 100, 30, move RED)
+    let badge = if number == "" { "GALLERY" } else { "$number / 06" }
+    label(app, badge, 1150, 29, 18, INK)
+    controls(app, help, number == "")
+    if !app.frames.is_empty() || (!app.shot.is_empty() && frame + 1 == app.limit) {
+        raylib.C.rl_draw_render_batch_active()
+        let image = raylib.C.load_image_from_screen()
+        let file = if app.frames.is_empty() { app.shot.clone() } else { "${app.frames}/$frame.raw" }
+        defer raylib.C.unload_image(move image)
+        provide { std.mem.Arena } {
+            expect(raylib.C.export_image(move image, cstr(file)))
+        }
+    }
+    raylib.C.end_drawing()
+}

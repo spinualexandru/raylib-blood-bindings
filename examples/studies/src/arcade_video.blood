@@ -1,0 +1,209 @@
+namespace studies
+
+// A small sprite display for PLASMA. Draw into a 208x130 render target
+// that the board displays at 4x nearest-neighbor magnification.
+priv fn plasma_sprite(x: i32, y: i32, lines: [str]) needs { raylib.C } {
+    for row in 0..lines.len() {
+        let line = lines[row]
+        for col in 0..line.len() {
+            let paint = match line.byte(col) {
+                '#' => INK
+                'o' => PAPER
+                '+' => raylib.C.get_color(0xffabb3ff)
+                '*' => HOT
+                'r' => RED
+                'x' => raylib.C.get_color(0x821538ff)
+                's' => raylib.C.get_color(0xb194a8ff)
+                'd' => raylib.C.get_color(0x564465ff)
+                _ => raylib.BLANK
+            }
+            if paint.a != 0 { raylib.C.draw_pixel(x + col.to_i32(), y + row.to_i32(), move paint) }
+        }
+    }
+}
+
+priv fn plasma_ship(y: i32, tick: i32) needs { raylib.C } {
+    // Layer pulsing exhaust under the white fins.
+    let flame = 8 + (tick*7)%6
+    raylib.C.draw_line(15-flame, y, 17, y, move RED)
+    raylib.C.draw_rectangle(21-flame, y-1, flame-3, 3, move HOT)
+    raylib.C.draw_rectangle(24-flame, y, flame-5, 1, move PAPER)
+    plasma_sprite(13, y-9, [
+        "....oo"
+        "....s++o"
+        ".....sr*oo"
+        ".....drr*ooo"
+        "...oo.sxxxxsoo"
+        "...+s+ssdddoooo"
+        "....sossoo+ooooooo"
+        "..#xxoooooo#s++++ooo"
+        "rr#sso+o+oo#dxxxxooooooooo"
+        "++#o+ooooooooooooooo++++++ooo"
+        "rr#ssxxxxxxxxrrrrrrr***rrr"
+        "..#ddsssssssssssssss"
+        "....dssooosssddddd"
+        "...++sdrrrsoo"
+        "...dd#rrsoo"
+        ".....r*so"
+        "....r*oo"
+        "...r+o"
+        "...oo"
+    ])
+}
+
+priv fn plasma_cell(x: i32, y: i32, tick: i32) needs { raylib.C } {
+    plasma_sprite(x-7, y-7, [
+        ".......#"
+        "..#...#r#...#"
+        ".#*#.##*##.#*#"
+        "..#*#+++++#*#"
+        "...#*oo**rr#"
+        "..#*oo*rrxrr#"
+        ".##+o*r##xxr##"
+        "#r*+*r####xrrr#"
+        ".##+rrx##xxr##"
+        "..#*rrxxxxrr#"
+        "...#rrxxrrr#"
+        "..#r#rrrrr#r#"
+        ".#r#.##r##.#r#"
+        "..#...#r#...#"
+        ".......#"
+    ])
+    if tick%48 < 41 { raylib.C.draw_rectangle(x-1, y-1, 2, 2, move PAPER) }
+    else { raylib.C.draw_line(x-1, y, x, y, move HOT) }
+}
+
+priv fn plasma_sky(tick: i32) needs { raylib.C } {
+    let dusk = raylib.C.get_color(0x1d0f24ff)
+    let wine = raylib.C.get_color(0x470f29ff)
+    let ruby = raylib.C.get_color(0x93203dff)
+    let pink = raylib.C.get_color(0xf45867ff)
+    raylib.C.clear_background(move raylib.C.get_color(0x100b19ff))
+    // Three star layers scroll past an eclipsed, ringed planet.
+    for i in 0..173 {
+        let n = i.to_i32()
+        let x = 207 - ((n*73 + n*n*17)%211 + tick/(n%8 + 1))%208
+        let y = 17 + ((n*82 + n*n*n)%421)%79
+        let paint = if n%4 == 0 { ruby } else { wine }
+        if n%17 == 0 {
+            raylib.C.draw_line(x-1, y, x+1, y, move ruby)
+            raylib.C.draw_line(x, y-1, x, y+1, move ruby)
+            raylib.C.draw_pixel(x, y, move (if (tick + n)%60 < 10 { PAPER } else { pink }))
+        } else { raylib.C.draw_pixel(x, y, move paint) }
+    }
+    let center = 130 - tick%3600/120
+    for j in 0..78 {
+        for i in 0..140 {
+            let x = i.to_i32()-70
+            let y = j.to_i32()-39
+            let d = x*x + y*y
+            let h = y + x/4
+            let ring = x*x + h*h*20
+            let dot = (x+y)&1
+            let paint = raylib.BLANK
+            if d <= 35*35 {
+                let shade = (x-10)*(x-10) + (y-7)*(y-7) + 35*dot
+                paint = if shade > 2060 { pink }
+                    else if shade > 1610 { ruby }
+                    else if shade > 1210 { wine }
+                    else { dusk }
+                if d > 34*34 && x - y > 0 { paint = wine }
+                if h%6 == 0 && shade < 1700 { paint = dusk }
+            }
+            if h >= 0 || d > 35*35 {
+                if ring > 2900 && ring < 3660 { paint = if h > 0 { ruby } else { wine } }
+                if ring > 3740 && ring < 3980 && dot == 0 { paint = pink }
+                if ring > 2350 && ring < 2620 { paint = wine }
+            }
+            if paint.a > 0 { raylib.C.draw_pixel(center+x, 55+y, move paint) }
+        }
+    }
+
+    // Two parallax ridges, with ordered dithering in the haze between them.
+    for i in 0..208 {
+        let x = i.to_i32()
+        let u = x + tick/5
+        let v = x + tick/2
+        let far = 88 + (u%58 - 29).abs()/2 + (u%11 - 5).abs() + (u%92 - 46).abs()/8
+        let near = 103 + (v%46 - 23).abs()/2 + (v%13 - 6).abs() + (v%76 - 38).abs()/6
+        for j in 83..130 {
+            let y = j.to_i32()
+            let dot = ((y+x) & 1)*2 + (x & 1)
+            if y >= near {
+                let ridge = if y - near < 2 && v%46 > 23 { wine }
+                    else if y - near < 4 + dot { raylib.C.get_color(0x110b15ff) }
+                    else { INK }
+                raylib.C.draw_pixel(x, y, move ridge)
+            } else if y >= far {
+                let shade = if y == far { ruby } else if y - far < 5 + dot { wine } else { dusk }
+                raylib.C.draw_pixel(x, y, move shade)
+            } else if y > 83 + dot*3 {
+                raylib.C.draw_pixel(x, y, move (if y > 94 + dot*2 { ruby } else { wine }))
+            }
+        }
+    }
+}
+
+priv fn plasma_hud(shields: u8, kills: i32) needs { raylib.C } {
+    for i in 0..shields {
+        plasma_sprite(6 + i.to_i32()*12, 5, [
+            ".***.***."
+            "*oo**+***"
+            "*o******r"
+            "r******rr"
+            ".r****rr."
+            "..r**rr.."
+            "...rrr..."
+            "....r...."
+        ])
+    }
+    // A three by five pixel typeface for the points counter.
+    let digits: [u16; 10] = [0x7b6f, 0x2c97, 0x73e7, 0x73cf, 0x5bc9, 0x79cf, 0x79ef, 0x7249, 0x7bef, 0x7bcf]
+    let points = kills*100
+    for i in 0..7 {
+        let bits = digits[(points%10).to_u64()]
+        points /= 10
+        for bit in 0..15 {
+            if ((bits >> bit.to_u16()) & 1) != 0 {
+                let x = 200 - 8*i.to_i32() - 2*(bit.to_i32()%3)
+                let y = 12 - (bit.to_i32()/3)*2
+                raylib.C.draw_rectangle(x, y, 2, 2, move PAPER)
+            }
+        }
+    }
+}
+
+priv fn plasma_video(board: Plasma) needs { raylib.C } {
+    let ram = board.cpu.mem.view_of()
+    let tick = board.ticks%5000000
+    plasma_sky(tick)
+    for i in 0..7 {
+        let ptr = 0x2020 + i*2
+        plasma_cell(ram[ptr].to_i32(), ram[ptr+1].to_i32(), tick + i.to_i32()*5)
+    }
+    for i in 0..4 {
+        let ptr = 0x2010 + i*2
+        let x = ram[ptr].to_i32()
+        let y = ram[ptr+1].to_i32()
+        if x != 0 {
+            raylib.C.draw_rectangle(x-7, y-1, 7, 3, move RED)
+            raylib.C.draw_line(x-12, y, x, y, move HOT)
+            raylib.C.draw_line(x-5, y, x+1, y, move PAPER)
+        }
+    }
+    if ram[0x200b] != 0 {
+        let age = 15 - ram[0x200b].to_i32()
+        let cx = ram[0x2009].to_i32()
+        let cy = ram[0x200a].to_i32()
+        for i in 0..19 {
+            let angle = i.to_f32()*2.4
+            let radius = age.to_f32()*(0.6 + (i%7).to_f32()/6.0)
+            let x = cx + (radius*std.f32.cos(angle)).to_i32()
+            let y = cy + (radius*std.f32.sin(angle)).to_i32()
+            let color = if age < 4 { PAPER } else if age < 8 { HOT } else { RED }
+            raylib.C.draw_rectangle(x, y, 3 - age/5, 3 - age/5, move color)
+        }
+    }
+    plasma_ship(ram[0x2000].to_i32(), tick)
+    plasma_hud(board.cpu.output[2], ram[0x2002].to_i32() + 256*ram[0x2003].to_i32())
+}

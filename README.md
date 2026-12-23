@@ -1,10 +1,14 @@
 # raylib-blood-bindings
 
-Use [raylib 6.5-dev](https://github.com/raysan5/raylib/tree/19358c40d7bd5bccc1e89676cd445aa78e94795b) from Blood through the `raylib.C` service. The official C library runs the graphics, audio, input, and math code. This repository contains the declarations, a small adapter for variadic calls, an example, and tests. The [Blood port](https://github.com/spinualexandru/raylib-blood) is a separate project.
+Use [raylib 6.5-dev](https://github.com/raysan5/raylib/tree/19358c40d7bd5bccc1e89676cd445aa78e94795b) from Blood through the `raylib.C` service. The official C library runs the graphics, audio, input, and math code. This repository contains the declarations, a small adapter for variadic calls, interactive examples, and tests. The [Blood port](https://github.com/spinualexandru/raylib-blood) is a separate project.
 
 The bindings cover **943 functions, 41 records, and 572 constants** from `raylib.h`, `raymath.h`, `rlgl.h`, `rcamera.h`, and `rgestures.h`. Look up a C name in the [API index](api.tsv) or browse the [Blood signatures](src/api.blood), [records](src/types.blood), and [constants](src/constants.blood).
 
-## Run the example
+## Run the examples
+
+[![The launcher for Liquid Ruby, Plasma, Pulse, Night Flight, Solar Rush and Mandelbrot](examples/media/gallery.png)](examples/README.md)
+
+Run `make gallery` to browse the six interactive demos. They call `raylib.C` directly. The [example guide](examples/README.md) includes source links, controls, screenshots, nine-second recordings, and instructions for LAN play.
 
 The tested setup is Blood 0.0.19 on Linux x86-64 with GLFW, X11, and OpenGL 3.3. Install [Blood](https://github.com/anomalyco/blood/releases), Git, Make, a C compiler, Clang, and the X11 and OpenGL development libraries. On Ubuntu 24.04 or newer the following packages also cover the headless tests.
 
@@ -18,11 +22,12 @@ sudo apt-get install build-essential clang python3 git libx11-dev libxrandr-dev 
 git clone https://github.com/spinualexandru/raylib-blood-bindings.git
 cd raylib-blood-bindings
 make fetch
-make -j4 demo
-./build/demo
+make -j4 gallery
 ```
 
-In [Orbits](examples/src/main.blood), drag to move the center, hold Space to pause, and press Escape to quit.
+Click a preview, press 1 through 6, or use the arrow keys and Enter. Escape returns to the gallery. You can also launch a single demo with `make shader`, `make 8080`, `make ui`, `make animation`, `make multiplayer`, or `make mandelbrot`.
+
+Two standalone demos are available too. Run `make wave` for [Wave Field](examples/studies/src/window.blood), a 3D grid of animated cubes. For the original [Orbits](examples/src/main.blood), run `make demo` followed by `./build/demo`. Drag to move the center and hold Space to pause.
 
 `make fetch` downloads just the upstream source tree at revision `19358c40d7bd5bccc1e89676cd445aa78e94795b` into `.deps/raylib`. If you already have that revision in `../raylib`, skip the fetch. To select a different directory, pass `RAYLIB=/path/to/raylib` to Make.
 
@@ -84,7 +89,7 @@ The Blood sources use no `std.Unsafe`. These are low-level bindings. **C ownersh
 ```sh
 make test          # CPU tests, no window or audio device needed
 make verify-api    # Link every function from a separate workspace and check layouts
-make smoke         # Exercise a window and texture readback under Xvfb
+make smoke         # Render the gallery and every demo under Xvfb, including texture readback
 make verify        # Run all checks, including Blood check, lint, and regeneration checks
 make generate      # Update the checked-in declarations from the selected headers
 ```

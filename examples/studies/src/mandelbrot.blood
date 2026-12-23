@@ -1,0 +1,121 @@
+namespace studies
+
+@derive(Copy)
+priv struct FractalView {
+    x: f32 = -0.65
+    y: f32 = 0.0
+    zoom: f32 = 1.0
+}
+
+// Hold the complex number under the pointer fixed while the scale changes.
+priv fn zoom_at(mut view: FractalView, px: f32, py: f32, factor: f32) {
+    let next = std.num.clamp(view.zoom*factor, 0.6, 4096.0)
+    let change = (1.0/view.zoom - 1.0/next)/210.0
+    view.x += (px - 804.0)*change
+    view.y -= (py - 360.0)*change
+    view.zoom = next
+}
+
+priv fn seahorse(t: f32) -> FractalView {
+    let a = std.num.clamp(t/8.8, 0.0, 1.0)
+    let zoom = std.f32.exp2(10.0*a*a*(3.0 - 2.0*a))
+    let blend = 1.0 - 1.0/zoom
+    FractalView { x: -0.65 - 0.09364389*blend, y: 0.13182590*blend, zoom }
+}
+
+priv fn plot_set(app: Studio, program: raylib.Shader, loc: i32, view: FractalView, palette: i32, flying: bool) needs { raylib.C } {
+    raylib.C.begin_shader_mode(move program)
+    uniform4(program, loc, view.x, view.y, view.zoom, palette.to_f32())
+    raylib.C.draw_rectangle(372, 96, 864, 528, move raylib.WHITE)
+    raylib.C.draw_rectangle(44, 436, 268, 168, move raylib.WHITE)
+    raylib.C.end_shader_mode()
+
+    let zoom = std.text.fmt_f64_fixed_ties_even(view.zoom.to_f64(), 1)
+    let re = std.text.fmt_f64_fixed_ties_even(view.x.to_f64(), 6)
+    let im = std.text.fmt_f64_fixed_ties_even(view.y.to_f64(), 6)
+    title(app, "MANDELBROT", 43, 107, 56, PAPER)
+    label(app, "z = z^2 + c", 45, 178, 21, HOT)
+    raylib.C.draw_rectangle(44, 229, 268, 1, move RULE)
+    label(app, "real", 44, 252, 19, GRAY)
+    label(app, "imag", 44, 284, 19, GRAY)
+    label(app, re, 312 - text_width(app, re, 21), 251, 21, PAPER)
+    label(app, im, 312 - text_width(app, im, 21), 283, 21, PAPER)
+    label(app, "zoom", 44, 316, 19, GRAY)
+    label(app, "${zoom}x", 312 - text_width(app, "${zoom}x", 21), 315, 21, HOT)
+    raylib.C.draw_rectangle(44, 366, 268, 1, move RULE)
+    label(app, "overview", 44, 391, 19, GRAY)
+    if flying { label(app, "auto", 270, 391, 19, HOT) }
+    raylib.C.draw_rectangle_lines(44, 436, 268, 168, move RULE)
+    // Show the viewport rectangle until it gets too small, then a crosshair.
+    raylib.C.begin_scissor_mode(44, 436, 268, 168)
+    let cx = 178 + ((view.x + 0.65)*64.0).to_i32_sat()
+    let cy = 520 - (view.y*64.0).to_i32_sat()
+    let w = (131.66/view.zoom).to_i32()
+    let h = (80.46/view.zoom).to_i32()
+    if w >= 8 { raylib.C.draw_rectangle_lines(cx - w, cy - h, w*2, h*2, move PAPER) }
+    else {
+        raylib.C.draw_rectangle(cx - 10, cy, 21, 1, move PAPER)
+        raylib.C.draw_rectangle(cx, cy - 10, 1, 21, move PAPER)
+    }
+    raylib.C.end_scissor_mode()
+}
+
+priv fn mandelbrot(app: Studio) needs { raylib.C } {
+    let program = fragment("mandelbrot.fs")
+    defer raylib.C.unload_shader(move program)
+    let loc = raylib.C.get_shader_location(move program, c"view")
+    let frame: i32 = 0
+    let time: f32 = 0.0
+    let view = FractalView {}
+    let palette: i32 = 0
+    let flying = app.auto
+    while running(app, frame) {
+        let dt = step(app)
+        if raylib.C.is_key_pressed(raylib.KEY_SPACE) {
+            if time >= 8.8 { time = 0.0 }
+            flying = !flying
+        }
+        if raylib.C.is_key_pressed(raylib.KEY_R) {
+            view = FractalView {}
+            time = 0.0
+            flying = false
+        }
+        if raylib.C.is_key_pressed(raylib.KEY_P) { palette = (palette + 1)%3 }
+        let pos = raylib.C.get_mouse_position()
+        let over = pos.x >= 372.0 && pos.x < 1236.0 && pos.y >= 96.0 && pos.y < 624.0
+        let scroll = raylib.C.get_mouse_wheel_move()
+        if over && scroll != 0.0 {
+            flying = false
+            zoom_at(mut view, pos.x, pos.y, std.f32.exp2(std.num.clamp(scroll, -6.0, 6.0)*0.35))
+        }
+        if over && raylib.C.is_mouse_button_down(raylib.MOUSE_BUTTON_LEFT) {
+            flying = false
+            let delta = raylib.C.get_mouse_delta()
+            view.x -= delta.x/(210.0*view.zoom)
+            view.y += delta.y/(210.0*view.zoom)
+        }
+        if raylib.C.is_key_down(raylib.KEY_EQUAL) || raylib.C.is_key_down(raylib.KEY_MINUS) {
+            flying = false
+            zoom_at(mut view, 804.0, 360.0, std.f32.exp2(if raylib.C.is_key_down(raylib.KEY_MINUS) { -2.0*dt } else { 2.0*dt }))
+        }
+        if flying {
+            time += dt
+            view = seahorse(time)
+            if time >= 8.8 { flying = false }
+        }
+        open_page()
+        plot_set(app, program, loc, view, palette, flying)
+        close_page(app, frame, "06", "fractal explorer", "wheel   zoom     drag   pan     space   tour     p   palette     r   reset")
+        frame += 1
+    }
+}
+
+test "Mandelbrot zoom preserves the complex coordinate under the pointer" {
+    let view = FractalView {}
+    zoom_at(mut view, 594.0, 465.0, 4.0)
+    assert std.f32.abs(view.x - 0.25 + 1.65) < 0.00001
+    assert std.f32.abs(view.y - 0.125 + 0.5) < 0.00001
+    zoom_at(mut view, 594.0, 465.0, 0.25)
+    assert std.f32.abs(view.x + 0.65) < 0.00001
+    assert view.y == 0.0 && view.zoom == 1.0
+}

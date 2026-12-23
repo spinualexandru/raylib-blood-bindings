@@ -1,0 +1,212 @@
+namespace studies
+
+// Draw a compact sprite sheet in memory. Sample the surfaces against a
+// four-color ordered screen, including the highlights on the drum pads.
+priv fn pad_sheet() -> raylib.Image needs { raylib.C } {
+    let image = raylib.C.gen_image_color(64*5, 64, move raylib.BLANK)
+    let ink = raylib.Color { r: 112, g: 8, b: 35, a: 255 }
+    let pink = raylib.Color { r: 255, g: 137, b: 166, a: 255 }
+    let ramp = [ink, RED, HOT, pink, PAPER]
+    let pattern: [i32; 16] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
+    for shape in 0..5 {
+        for j in 0..64 {
+            for i in 0..64 {
+                let x = (i.to_f32() - 31.5)/24.0
+                let y = (j.to_f32() - 31.5)/24.0
+                let r = std.f32.sqrt(x*x + y*y)
+                let dx = x
+                let dy = y
+                if shape == 1 {
+                    let k = (r - 0.68)/(0.32*std.num.max(0.001, r))
+                    dx *= k
+                    dy *= k
+                } else if shape == 2 {
+                    dx = x*0.88
+                    dy = (y + x*0.18)*3.1
+                } else if shape == 3 {
+                    dx = x*1.14/std.num.max(0.12, y*0.75 + 0.8)
+                    dy = y
+                } else if shape == 4 {
+                    if r < 0.57 && (i + j*2)%4 == 0 && j%2 == 0 {
+                        raylib.C.image_draw_pixel(mut image, 256 + i.to_i32(), j.to_i32(), move GRAY)
+                    }
+                    continue
+                }
+                let radius = dx*dx + dy*dy
+                if radius > 1.0 { continue }
+                let spec = std.f32.pow(std.num.max(0.0, std.f32.sqrt(1.0 - radius)*0.82 - 0.36*dx - 0.44*dy), 12.0)
+                let light = 1.48 - dx*1.24 - dy*1.48 - radius*0.78 + 2.45*spec
+                let threshold = pattern[(i%4) + (j%4)*4].to_f32()/16.0
+                let tone = (light + threshold).to_i32()
+                if tone < 0 { continue }
+                raylib.C.image_draw_pixel(mut image, (shape*64 + i).to_i32(), j.to_i32(), move ramp[std.num.min(tone, 4).to_u64()])
+            }
+        }
+    }
+    image
+}
+
+@derive(Copy)
+priv struct Hand {
+    x: i32
+    y: i32
+    click: bool
+}
+
+priv fn over(h: Hand, x: i32, y: i32, w: i32, height: i32) -> bool {
+    h.x >= x && h.y >= y && h.x < x + w && h.y < y + height
+}
+
+// Automated input still goes through the same hit-testing as a real mouse.
+priv fn play_pattern(t: f32, last: f32) -> Hand {
+    let xs: [i32; 9] = [1120, 683, 945, 995, 333, 1196, 1196, 475, 824]
+    let ys: [i32; 9] = [526, 266, 486, 413, 586, 139, 139, 586, 339]
+    let k = std.num.min(t.to_u64(), 7)
+    let f = std.num.clamp((t - k.to_f32())*1.45, 0.0, 1.0)
+    let s = f*f*(3.0 - 2.0*f)
+    let x = xs[k] + ((xs[k+1] - xs[k]).to_f32()*s).to_i32()
+    let y = ys[k] + ((ys[k+1] - ys[k]).to_f32()*s).to_i32()
+    let hit = k.to_f32() + 0.75
+    Hand { x, y, click: last < hit && t >= hit }
+}
+
+priv fn pad_x(col: i32) -> i32 { 206 + col*64 + (col/4)*12 }
+priv fn pad_y(row: u64) -> i32 { 266 + row.to_i32()*73 }
+
+priv fn edit_pattern(mut s: Sequencer, h: Hand) needs { raylib.C } {
+    if raylib.C.is_key_pressed(raylib.KEY_SPACE) || (h.click && over(h, 44, 558, 87, 56)) {
+        s.playing = !s.playing
+    }
+    if raylib.C.is_key_pressed(raylib.KEY_UP) || (h.click && over(h, 1184, 112, 52, 48)) {
+        s.bpm = std.num.min(s.bpm + 4, 200)
+    }
+    if raylib.C.is_key_pressed(raylib.KEY_DOWN) || (h.click && over(h, 974, 112, 52, 48)) {
+        s.bpm = std.num.max(s.bpm - 4, 48)
+    }
+    if !h.click { return }
+    for row in 0..4 {
+        let y = pad_y(row)
+        if over(h, 44, y-28, 112, 56) { s.mute[row] = !s.mute[row] }
+        for col in 0..16 {
+            if over(h, pad_x(col.to_i32())-31, y-31, 62, 62) {
+                s.steps[row] ^= 1 << col.to_i32()
+                s.preset = -1
+            }
+        }
+    }
+    for i in 0..3 {
+        if over(h, 166 + i.to_i32()*134, 558, 114, 56) { choose_beat(mut s, i.to_i32()) }
+    }
+    if over(h, 1108, 558, 128, 56) {
+        s.steps = [0; 4]
+        s.preset = -1
+    }
+}
+
+priv fn drum_button(app: Studio, h: Hand, x: i32, y: i32, w: i32, height: i32, text: str) needs { raylib.C } {
+    let hover = over(h, x, y, w, height)
+    raylib.C.draw_rectangle_lines(x, y, w, height, move (if hover { HOT } else { RULE }))
+    label(app, text, x + (w - text_width(app, text, 23))/2, y + height/2 - 12, 23, if hover { HOT } else { PAPER })
+}
+
+priv fn draw_drums(app: Studio, s: Sequencer, sheet: raylib.Texture, h: Hand) needs { raylib.C } {
+    title(app, "PULSE", 43, 101, 80, PAPER)
+    label(app, "step sequencer", 262, 127, 21, GRAY)
+    // Show samples from the most recent PCM block.
+    raylib.C.draw_rectangle(538, 137, 358, 1, move RULE)
+    for i in 1..128 {
+        let x = i.to_i32()*3 + 524
+        let a = (40.0*s.trace[i-1]).to_i32()
+        let b = (40.0*s.trace[i]).to_i32()
+        raylib.C.draw_line(x - 3, 137 + a, x, 137 + b, move HOT)
+    }
+    drum_button(app, h, 974, 112, 52, 48, "-")
+    drum_button(app, h, 1184, 112, 52, 48, "+")
+    let tempo = "${s.bpm} bpm"
+    label(app, tempo, 1105 - text_width(app, tempo, 24)/2, 123, 24, PAPER)
+    let names = ["kick", "snare", "hat", "bass"]
+    for column in 0..16 {
+        let col = column.to_i32()
+        let x = pad_x(col)
+        let active = s.column == col && s.playing
+        if active {
+            raylib.C.draw_rectangle(x-30, 190, 60, 332, move raylib.Color { r: 48, g: 14, b: 21, a: 255 })
+            raylib.C.draw_rectangle(x-30, 190, 60, 31, move RED)
+        }
+        let number = if col < 9 { "0${col+1}" } else { "${col+1}" }
+        label(app, number, x-10, 196, 19, if active { INK } else if col%4 == 0 { PAPER } else { GRAY })
+        if col > 0 && col%4 == 0 { raylib.C.draw_rectangle(x-38, 229, 1, 293, move RULE) }
+        for row in 0..4 {
+            let y = pad_y(row)
+            let on = drum_hit(s, row, col)
+            let sprite = if on { row } else { 4 }
+            let tint = if s.mute[row] { raylib.C.fade(move GRAY, 0.38) } else { raylib.WHITE }
+            let src = raylib.Rectangle { x: sprite.to_f32()*64.0, y: 0.0, width: 64.0, height: 64.0 }
+            raylib.C.draw_texture_rec(move sheet, move src, move raylib.Vector2 { x: (x-32).to_f32(), y: (y-32).to_f32() }, move tint)
+            if over(h, x-31, y-31, 62, 62) { raylib.C.draw_rectangle_lines(x-30, y-30, 60, 60, move HOT) }
+            if active && on && !s.mute[row] { raylib.C.draw_circle(x, y, 4.0, move PAPER) }
+        }
+    }
+    for row in 0..4 {
+        let y = pad_y(row)
+        let hover = over(h, 44, y-28, 112, 56)
+        let tint = if hover { HOT } else if s.mute[row] { GRAY } else { PAPER }
+        for i in 0..3 {
+            let height = if s.mute[row] { 2 } else if i == 1 { 20 } else { 10 }
+            raylib.C.draw_rectangle(46 + i.to_i32()*6, y-height/2, 3, height, move (if s.mute[row] { RULE } else { HOT }))
+        }
+        label(app, names[row], 80, y-12, 23, tint)
+        if s.mute[row] { raylib.C.draw_rectangle(78, y, 76, 2, move GRAY) }
+    }
+    raylib.C.draw_rectangle(44, 536, 1192, 1, move RULE)
+    raylib.C.draw_rectangle(44, 558, 87, 56, move (if over(h, 44, 558, 87, 56) { HOT } else { RED }))
+    if s.playing {
+        raylib.C.draw_rectangle(77, 574, 7, 24, move INK)
+        raylib.C.draw_rectangle(91, 574, 7, 24, move INK)
+    } else {
+        raylib.C.draw_triangle(move raylib.Vector2 { x: 79.0, y: 574.0 }, move raylib.Vector2 { x: 79.0, y: 598.0 },
+            move raylib.Vector2 { x: 100.0, y: 586.0 }, move INK)
+    }
+    let presets = ["pulse", "drift", "rush"]
+    for i in 0..3 {
+        let x = 166 + i.to_i32()*134
+        let current = s.preset == i.to_i32()
+        let tint = if current { HOT } else if over(h, x, 558, 114, 56) { PAPER } else { GRAY }
+        label(app, presets[i], x+17, 573, 24, tint)
+        if current { raylib.C.draw_rectangle(x, 610, 101, 3, move HOT) }
+    }
+    if s.preset == -1 { label(app, "custom", 589, 575, 20, HOT) }
+    drum_button(app, h, 1108, 558, 128, 56, "clear")
+    if app.auto {
+        let point = raylib.Vector2 { x: h.x.to_f32(), y: h.y.to_f32() }
+        raylib.C.draw_triangle(move point, move raylib.Vector2 { x: point.x+6.0, y: point.y+24.0 },
+            move raylib.Vector2 { x: point.x+19.0, y: point.y+15.0 }, move PAPER)
+    }
+}
+
+priv fn beats(app: Studio) needs { raylib.C } {
+    let image = pad_sheet()
+    let sheet = raylib.C.load_texture_from_image(move image)
+    raylib.C.unload_image(move image)
+    expect(raylib.C.is_texture_valid(move sheet))
+    defer raylib.C.unload_texture(move sheet)
+    let output = speaker(app)
+    defer finish_audio(app, move output)
+    let s = Sequencer {}
+    let frame: i32 = 0
+    let time: f32 = 0.0
+    while running(app, frame) {
+        let last = time
+        let dt = step(app)
+        time += dt
+        let hand = if app.auto { play_pattern(time, last) } else {
+            Hand { x: raylib.C.get_mouse_x(), y: raylib.C.get_mouse_y(), click: raylib.C.is_mouse_button_pressed(raylib.MOUSE_BUTTON_LEFT) }
+        }
+        edit_pattern(mut s, hand)
+        mix_audio(app, mut output) { count => drum_block(mut s, count) }
+        open_page()
+        draw_drums(app, s, sheet, hand)
+        close_page(app, frame, "03", "user interface", "click   toggle step     track name   mute     space   play / pause     up / down   tempo")
+        frame += 1
+    }
+}

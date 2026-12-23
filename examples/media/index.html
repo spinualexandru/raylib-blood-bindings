@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Blood × raylib bindings — Recordings</title>
+  <style>
+    @font-face { font-family: Anton; src: url(../assets/anton/Anton-Regular.ttf); }
+    @font-face { font-family: Space; src: url(../assets/spacemono/SpaceMono-Regular.ttf); }
+    * { box-sizing: border-box }
+    body { margin: 0; background: #090909; color: #fff3ec; font: 16px/1.5 Space, monospace; color-scheme: dark }
+    main { max-width: 1440px; margin: auto; padding: 28px clamp(16px,4vw,60px) 48px }
+    header, figcaption, nav { display: flex; align-items: center; gap: 16px }
+    header { border-bottom: 1px solid #34302f; padding-bottom: 20px; margin-bottom: 32px }
+    header strong { color: #dc1f3a; font: 40px/1.1 Anton, Impact, sans-serif }
+    header svg { width: 25px; margin-right: 7px; vertical-align: 1px }
+    header span { color: #a7a29b; margin-left: auto; font-size: 14px }
+    section { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 38px 28px }
+    figure { margin: 0 }
+    video { display: block; width: 100%; aspect-ratio: 16/9; outline: 1px solid #34302f; background: #090909 }
+    video:focus-visible, a:focus-visible { outline: 2px solid #ff4258 }
+    figcaption { margin-top: 15px; flex-wrap: wrap; gap: 12px }
+    b { font-size: 15px; font-weight: normal; color: #090909; background: #ff4258; padding: 1px 7px }
+    nav { margin-left: auto; font-size: 13px }
+    a { color: #c9c2bc; text-underline-offset: 4px; text-decoration-color: #675a59 }
+    a:hover { color: #ff4258; text-decoration-color: currentColor }
+    @media (max-width: 800px) { section { grid-template-columns: 1fr } }
+    @media (max-width: 520px) { header span { display: none } }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <strong><svg viewBox="0 0 24 33" fill="currentColor" aria-hidden="true"><path d="M12,0C9,5 0,15 0,21a12,12 0 1,0 24,0C24,15 15,5 12,0Z"/></svg>BLOOD</strong>
+    / raylib bindings
+    <span>6 examples &nbsp; / &nbsp; 720p &nbsp; / &nbsp; 30 fps</span>
+  </header>
+  <section aria-label="Recordings">
+    <figure>
+      <video controls playsinline preload="none" src="shader.mp4" poster="shader.png" aria-label="Liquid Ruby, fragment shader"></video>
+      <figcaption><b>01</b>Liquid Ruby<nav><a href="shader.png">PNG</a><a href="shader.mp4" download>MP4</a></nav></figcaption>
+    </figure>
+    <figure>
+      <video controls playsinline preload="none" src="8080.mp4" poster="8080.png" aria-label="Plasma, Intel 8080 game with sound"></video>
+      <figcaption><b>02</b>Plasma<nav><a href="8080.png">PNG</a><a href="8080.mp4" download>MP4</a></nav></figcaption>
+    </figure>
+    <figure>
+      <video controls playsinline preload="none" src="ui.mp4" poster="ui.png" aria-label="Pulse, step sequencer with sound"></video>
+      <figcaption><b>03</b>Pulse<nav><a href="ui.png">PNG</a><a href="ui.mp4" download>MP4</a></nav></figcaption>
+    </figure>
+    <figure>
+      <video controls playsinline preload="none" src="animation.mp4" poster="animation.png" aria-label="Night Flight, animated moth"></video>
+      <figcaption><b>04</b>Night Flight<nav><a href="animation.png">PNG</a><a href="animation.mp4" download>MP4</a></nav></figcaption>
+    </figure>
+    <figure>
+      <video controls playsinline preload="none" src="multiplayer.mp4" poster="multiplayer.png" aria-label="Solar Rush, multiplayer game with sound"></video>
+      <figcaption><b>05</b>Solar Rush<nav><a href="multiplayer.png">PNG</a><a href="multiplayer.mp4" download>MP4</a></nav></figcaption>
+    </figure>
+    <figure>
+      <video controls playsinline preload="none" src="mandelbrot.mp4" poster="mandelbrot.png" aria-label="Mandelbrot fractal zoom"></video>
+      <figcaption><b>06</b>Mandelbrot<nav><a href="mandelbrot.png">PNG</a><a href="mandelbrot.mp4" download>MP4</a></nav></figcaption>
+    </figure>
+  </section>
+</main>
+<script>
+  const clips = document.querySelectorAll("video")
+  for (const clip of clips) clip.addEventListener("play", () => {
+    for (const other of clips) if (other !== clip) other.pause()
+  })
+</script>
+</body>
+</html>

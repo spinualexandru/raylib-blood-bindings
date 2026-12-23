@@ -1,0 +1,95 @@
+namespace studies
+
+// Pulse's clock belongs to the audio stream. One sixteenth note lasts
+// 48,000 * 60 / (4 * bpm) samples. Carry the remainder across tempo changes.
+priv struct Sequencer {
+    steps: [i32; 4] = [0x1111, 0x1010, 0x5555, 0x4949]
+    mute: [bool; 4] = [false; 4]
+    preset: i32 = 0
+    playing: bool = true
+    bpm: i32 = 112
+    column: i32 = 15
+    tick: i32 = 720000
+    age: [i32; 4] = [24000; 4]
+    note: f32 = 55.0
+    noise: u32 = 2027
+    trace: [f32; 128] = [0.0; 128]
+}
+
+priv fn choose_beat(mut s: Sequencer, preset: i32) {
+    s.preset = preset
+    s.steps = if preset == 0 { [0x1111, 0x1010, 0x5555, 0x4949] }
+        else if preset == 1 { [0x0489, 0x3010, 0xa655, 0x9241] }
+        else { [0x1125, 0x5050, 0xdd77, 0x44a9] }
+}
+
+priv fn drum_hit(s: Sequencer, row: u64, col: i32) -> bool {
+    (s.steps[row] & (1 << col)) != 0
+}
+
+priv fn advance_note(mut s: Sequencer) {
+    s.column = (s.column + 1)%16
+    for row in 0..4 {
+        if drum_hit(s, row, s.column) && !s.mute[row] { s.age[row] = 0 }
+    }
+    if s.age[3] == 0 {
+        let scale: [f32; 8] = [55.0, 82.407, 110.0, 65.406, 55.0, 97.999, 73.416, 82.407]
+        s.note = scale[(s.column/2).to_u64()]
+    }
+}
+
+// Four synthetic voices. The kick slides down to 48 Hz. Snare and closed
+// hi-hat share a noise source, with a much shorter envelope on the hat.
+priv fn drum_sample(mut s: Sequencer) -> f32 {
+    if !s.playing { return 0.0 }
+    if s.tick >= 720000 {
+        s.tick -= 720000
+        advance_note(mut s)
+    }
+    s.tick += s.bpm
+    s.noise ^= s.noise << 13
+    s.noise ^= s.noise >> 17
+    s.noise ^= s.noise << 5
+    let noise = (s.noise >> 8).to_f32()/8388608.0 - 1.0
+    let v: f32 = 0.0
+    for row in 0..4 {
+        if s.age[row] >= 24000 || s.mute[row] { continue }
+        let t = s.age[row].to_f32()/48000.0
+        s.age[row] += 1
+        if row == 0 {
+            let cycles = 48.0*t + 2.4*(1.0 - std.f32.exp(-70.0*t))
+            v += 0.78*std.f32.sin(6.283185*cycles)*std.f32.exp(-14.0*t)
+        } else if row == 1 {
+            v += (0.50*noise + 0.20*std.f32.sin(1131.0*t))*std.f32.exp(-24.0*t)
+        } else if row == 2 {
+            v += (0.21*noise + 0.08*std.f32.sin(40462.0*t))*std.f32.exp(-74.0*t)
+        } else {
+            let f = 6.283185*s.note*t
+            let tone = std.f32.sin(f) + 0.46*std.f32.sin(2.0*f) + 0.21*std.f32.sin(3.0*f)
+            v += 0.45*tone*std.f32.exp(-10.0*t)*std.num.min(1.0, t*250.0)
+        }
+    }
+    v/(1.0 + 0.7*std.f32.abs(v))
+}
+
+// The interactive stream and the WAV recorded alongside a video use this mixer.
+priv fn drum_block(mut s: Sequencer, count: u64) -> Vec<u8> {
+    let pcm = std.bytes.Bytes.with_capacity(count*4)
+    for i in 0..count {
+        let sample = drum_sample(mut s)
+        s.trace[i*128/count] = sample
+        pcm.push_u32_le(std.f32.to_bits(sample))
+    }
+    pcm.into_vec()
+}
+
+test "sixteenths stay sample-accurate across a bar and silence on pause" {
+    let s = Sequencer { bpm: 120 }
+    let block = drum_block(mut s, 96000)
+    assert block.len() == 384000
+    assert s.column == 15 && s.tick == 720000
+    let _ = drum_sample(mut s)
+    assert s.column == 0 && s.age[0] == 1
+    s.playing = false
+    assert drum_sample(mut s) == 0.0 && s.tick == 120
+}

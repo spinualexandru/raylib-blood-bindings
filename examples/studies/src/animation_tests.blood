@@ -1,0 +1,26 @@
+namespace studies
+
+test "moth loop closes at the body and all four wing tips" {
+    let start = moth_pose(0.0)
+    let end = moth_pose(MOTH_LOOP)
+    provide { raylib.C } {
+        assert raylib.C.vector2_distance(move start.center, move end.center) < 0.001
+    }
+    assert (start.roll - end.roll).abs() < 0.001
+    for side in MOTH_SIDES {
+        let offsets: [f32; 2] = [0.0, 0.58]
+        for offset in offsets {
+            for i in 0..24 {
+                let delay = offset + i.to_f32()*0.9/24.0
+                assert (moth_angle(start, delay, side) - moth_angle(end, delay, side)).abs() < 0.001
+            }
+        }
+    }
+}
+
+test "moth eases into a glide and recovers full stroke" {
+    assert moth_pose(3.0).power == 1.0
+    assert moth_pose(4.0).power < 1.0
+    assert moth_pose(5.0).power < 0.11
+    assert moth_pose(7.0).power == 1.0
+}
