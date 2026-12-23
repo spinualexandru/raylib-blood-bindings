@@ -1,0 +1,135 @@
+namespace raylib
+
+test "packed colors cross the C ABI in both directions" {
+    provide { C } {
+        let c = C.get_color(0x103040ff)
+        assert c.r == 16 && c.g == 48 && c.b == 64 && c.a == 255
+        assert C.color_to_int(move c) == 0x103040ff
+        assert C.color_to_int(move RED) < 0
+    }
+}
+
+test "raymath returns small vectors and large column-major matrices" {
+    provide { C } {
+        let x = Vector3 { x: 1.0, y: 0.0, z: 0.0 }
+        let y = Vector3 { x: 0.0, y: 1.0, z: 0.0 }
+        let z = C.vector3_cross_product(move x, move y)
+        assert z.x == 0.0 && z.y == 0.0 && z.z == 1.0
+        let mat = C.matrix_translate(2.0, 3.0, 4.0)
+        let v = C.vector3_transform(move z, move mat)
+        assert v.x == 2.0 && v.y == 3.0 && v.z == 5.0
+        let a = C.matrix_to_float_v(move mat)
+        assert a.v[12] == 2.0 && a.v[13] == 3.0 && a.v[14] == 4.0
+        let b = C.vector3_to_float_v(move v)
+        assert b.v[0] == 2.0 && b.v[2] == 5.0
+    }
+}
+
+test "camera methods mutate a borrowed C record" {
+    provide { C } {
+        let camera = Camera3D {
+            position: Vector3 { x: 0.0, y: 0.0, z: 4.0 }
+            target: C.vector3_zero()
+            up: Vector3 { x: 0.0, y: 1.0, z: 0.0 }
+            fovy: 45.0
+            projection: CAMERA_PERSPECTIVE
+        }
+        C.camera_move_up(mut camera, 2.0)
+        assert camera.position.y == 2.0 && camera.target.y == 2.0
+        let front = C.get_camera_forward(mut camera)
+        assert front.z == -1.0
+    }
+}
+
+test "collision records carry a C bool and aligned floats" {
+    provide { C } {
+        let ray = Ray {
+            position: Vector3 { x: 0.0, y: 0.0, z: -4.0 }
+            direction: Vector3 { x: 0.0, y: 0.0, z: 1.0 }
+        }
+        let center = C.vector3_zero()
+        let hit = C.get_ray_collision_sphere(move ray, move center, 1.0)
+        assert hit.hit && hit.distance == 3.0 && hit.point.z == -1.0
+    }
+}
+
+test "point arrays and collision out parameters use single pointers" {
+    provide { C } {
+        let a = Vector2 { x: 0.0, y: 0.0 }
+        let b = Vector2 { x: 4.0, y: 0.0 }
+        let c = Vector2 { x: 4.0, y: 4.0 }
+        let d = Vector2 { x: 0.0, y: 4.0 }
+        let point = C.vector2_zero()
+        assert C.check_collision_lines(move a, move c, move b, move d, mut point)
+        assert point.x == 2.0 && point.y == 2.0
+        let points = [a, b, c, d]
+        assert C.check_collision_point_poly(move point, points, 4)
+    }
+}
+
+test "image mutation, deep copy, reallocation and release" {
+    provide { C } {
+        let original = C.gen_image_color(2, 2, move RED)
+        defer { C.unload_image(move original) }
+        assert C.is_image_valid(move original) && !original.data.is_null()
+        let copy = C.image_copy(move original)
+        assert copy.data.raw() != original.data.raw()
+        C.image_draw_pixel(mut copy, 1, 0, move BLUE)
+        C.image_resize_nn(mut copy, 4, 4)
+        assert copy.width == 4 && copy.height == 4
+        let pixel = C.get_image_color(move copy, 3, 0)
+        assert pixel.b == BLUE.b && pixel.r == BLUE.r
+        let unchanged = C.get_image_color(move original, 1, 0)
+        assert unchanged.r == RED.r
+        let n: i32 = 0
+        let png = C.export_image_to_memory(move copy, c".png", mut n)
+        assert !png.is_null() && n > 8
+        C.mem_free(png)
+        C.unload_image(move copy)
+    }
+}
+
+test "byte slices permit in-place pixel operations" {
+    provide { C } {
+        let bytes: Vec<u8> = [0, 0, 0, 0]
+        C.set_pixel_color(mut bytes, move GOLD, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8)
+        let pixel = C.get_pixel_color(bytes, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8)
+        assert pixel.r == GOLD.r && pixel.g == GOLD.g && pixel.b == GOLD.b && pixel.a == 255
+    }
+}
+
+test "C allocations preserve null and identity" {
+    provide { C } {
+        assert Address.null().is_null()
+        let buffer = C.mem_alloc(64)
+        assert !buffer.is_null() && Address.from_ptr(buffer).raw() == buffer.raw()
+        let grown = C.mem_realloc(buffer, 128)
+        assert !grown.is_null()
+        C.mem_free(grown)
+        let seq = C.load_random_sequence(4, 1, 8)
+        assert !seq.is_null()
+        C.unload_random_sequence(seq)
+    }
+}
+
+test "C strings preserve UTF-8 and literal percent signs" {
+    provide { C, std.mem.Arena } {
+        let n: i32 = 0
+        let codes = C.load_codepoints(c"Aλ!", mut n)
+        assert !codes.is_null() && n == 3
+        C.unload_codepoints(codes)
+        let message = std.ffi.CStr.from_str("score $n / 100% %s") ?? c""
+        let .Some(s) = C.text_format(message) else { assert false; return }
+        assert (s.to_str() ?? "") == "score 3 / 100% %s"
+        let .Some(upper) = C.text_to_upper(c"raylib") else { assert false; return }
+        assert (upper.to_str() ?? "") == "RAYLIB"
+    }
+}
+
+test "OpenGL version and gesture entry points are linked" {
+    provide { C } {
+        assert C.rl_get_version() == RL_OPENGL_33
+        C.update_gestures()
+        assert !C.is_gesture_detected(GESTURE_TAP)
+    }
+}

@@ -1,0 +1,71 @@
+namespace examples
+
+priv const INK: raylib.Color = raylib.Color { r: 18, g: 15, b: 19, a: 255 }
+priv const ACCENT: raylib.Color = raylib.Color { r: 250, g: 55, b: 67, a: 255 }
+priv const PAPER: raylib.Color = raylib.Color { r: 255, g: 237, b: 213, a: 255 }
+
+pub fn main() {
+    provide { std.sys.Host, raylib.C } {
+        let smoke = std.os.args().contains("--smoke")
+        raylib.C.set_config_flags(raylib.FLAG_MSAA_4X_HINT)
+        raylib.C.init_window(800, 480, c"Orbits | raylib + Blood")
+        defer raylib.C.close_window()
+        assert raylib.C.is_window_ready()
+        if smoke { check_texture() }
+
+        raylib.C.set_target_fps(60)
+        let center = raylib.Vector2 { x: 400.0, y: 240.0 }
+        let time: f32 = 0.0
+        while !raylib.C.window_should_close() {
+            if raylib.C.is_mouse_button_down(raylib.MOUSE_BUTTON_LEFT) {
+                center = raylib.C.get_mouse_position()
+            }
+            if !raylib.C.is_key_down(raylib.KEY_SPACE) { time += raylib.C.get_frame_time() }
+
+            raylib.C.begin_drawing()
+            raylib.C.clear_background(move INK)
+            orbits(center, time)
+            raylib.C.draw_text(c"ORBITS", 28, 24, 30, move PAPER)
+            raylib.C.draw_text(c"RAYLIB  /  BLOOD", 28, 60, 10, move ACCENT)
+            raylib.C.draw_text(c"DRAG TO MOVE     HOLD SPACE TO PAUSE", 28, 442, 10, move PAPER)
+            raylib.C.end_drawing()
+            if smoke { break }
+        }
+    }
+}
+
+priv fn orbits(center: raylib.Vector2, time: f32) needs { raylib.C } {
+    for ring in 0..10 {
+        let r = ring.to_f32()
+        let radius = 37.0 + r * 16.0
+        for step in 0..48 {
+            let t = step.to_f32() / 48.0
+            let offset = raylib.Vector2 { x: radius, y: 0.0 }
+            let angle = time * (2.1 - 0.14 * r) + r * 0.68 - t * 3.8
+            let arm = raylib.C.vector2_rotate(move offset, angle)
+            let dot = raylib.C.vector2_add(move center, move arm)
+            let tint = if ring % 3 == 0 { PAPER } else { ACCENT }
+            let color = raylib.C.fade(move tint, 1.0 - t)
+            raylib.C.draw_circle_v(move dot, 6.5 - t * 5.0, move color)
+        }
+    }
+    raylib.C.draw_circle_v(move center, 9.0, move ACCENT)
+}
+
+// Exercise a nested record return, an OpenGL draw, GPU readback and cleanup.
+priv fn check_texture() needs { raylib.C } {
+    let target = raylib.C.load_render_texture(32, 32)
+    defer raylib.C.unload_render_texture(move target)
+    assert raylib.C.is_render_texture_valid(move target)
+    raylib.C.begin_texture_mode(move target)
+    raylib.C.clear_background(move INK)
+    raylib.C.draw_rectangle(8, 8, 16, 16, move ACCENT)
+    raylib.C.end_texture_mode()
+
+    let texture = target.texture
+    let image = raylib.C.load_image_from_texture(move texture)
+    defer raylib.C.unload_image(move image)
+    let middle = raylib.C.get_image_color(move image, 16, 16)
+    let corner = raylib.C.get_image_color(move image, 1, 1)
+    assert middle.r == ACCENT.r && middle.g == ACCENT.g && corner.r == INK.r
+}

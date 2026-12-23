@@ -1,0 +1,44 @@
+namespace surface
+
+priv extern service Hooks {
+    @c_symbol("rbb_test_log")
+    fn log() -> std.ffi.CFn<fn(i32, [u8]) -> ()>
+    @c_symbol("rbb_test_save")
+    fn save() -> std.ffi.CFn<fn(std.ffi.CStr, std.ffi.CStr) -> bool>
+}
+
+@c_fn("rbb_test_save")
+priv fn accept_text(path: std.ffi.CStr, content: std.ffi.CStr) -> bool {
+    (path.to_str() ?? "") == "memory://test" && (content.to_str() ?? "") == "λ"
+}
+
+@c_fn("rbb_test_log")
+priv fn receive_log(level: i32, message: [u8]) {
+    assert level == raylib.LOG_INFO && message.eq("100% %s")
+    provide { raylib.C, Hooks } {
+        raylib.C.set_save_file_text_callback(.Some(Hooks.save()))
+    }
+}
+
+priv fn check_callbacks() needs { raylib.C, Hooks } {
+    // Only a successful round trip through the log callback installs the writer.
+    raylib.C.set_trace_log_callback(.Some(Hooks.log()))
+    raylib.C.trace_log(raylib.LOG_INFO, c"100% %s")
+    raylib.C.set_trace_log_callback(.None)
+    assert raylib.C.save_file_text(c"memory://test", c"λ")
+    assert !raylib.C.save_file_text(c"memory://test", c"other")
+    raylib.C.set_save_file_text_callback(.None)
+}
+
+priv fn check_audio() needs { raylib.C } {
+    raylib.C.init_audio_device()
+    defer raylib.C.close_audio_device()
+    assert raylib.C.is_audio_device_ready()
+    let stream = raylib.C.load_audio_stream(22050, 16, 1)
+    defer raylib.C.unload_audio_stream(move stream)
+    assert raylib.C.is_audio_stream_valid(move stream)
+    let samples: Vec<u8> = [0, 0, 0, 0]
+    raylib.C.update_audio_stream(move stream, samples, 2)
+    raylib.C.play_audio_stream(move stream)
+    raylib.C.stop_audio_stream(move stream)
+}
