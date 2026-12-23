@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Comet | raylib + Blood</title>
+  <style>
+    body { margin: 0; background: #120f13; display: grid; place-items: center; min-height: 100dvh; }
+    canvas { width: min(100%, 800px, 166.66dvh); height: auto; touch-action: none; }
+  </style>
+</head>
+<body>
+  <canvas id="canvas" width="800" height="480" aria-label="Comet. Hold and drag to move the center."></canvas>
+  <script>var Module = { canvas: document.getElementById("canvas") };</script>
+  {{{ SCRIPT }}}
+</body>
+</html>

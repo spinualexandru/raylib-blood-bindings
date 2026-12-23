@@ -237,10 +237,11 @@ Package {
             "QuaternionNlerp", "QuaternionSlerp", "QuaternionCubicHermiteSpline", "QuaternionFromVector3ToVector3"
             "QuaternionFromMatrix", "QuaternionToMatrix", "QuaternionFromAxisAngle", "QuaternionToAxisAngle"
             "QuaternionFromEuler", "QuaternionToEuler", "QuaternionTransform", "QuaternionEquals"
-            "MatrixCompose", "MatrixDecompose", "UpdateGestures"
+            "MatrixCompose", "MatrixDecompose", "UpdateGestures", "rbb_material_at"
+            "rbb_unload_materials"
         ]
         common: Link {
-            c_sources: ["native/varargs.c"]
+            c_sources: ["native/varargs.c", "native/materials.c"]
             lib_dirs: ["build"]
             libs: ["raylib"]
         }

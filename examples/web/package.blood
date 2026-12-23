@@ -1,0 +1,5 @@
+Package {
+    name: "web"
+    ffi: Ffi { symbols: ["render_frame"] }
+    deps: [Dep { name: "raylib", allow_ffi: true }]
+}

@@ -1,0 +1,24 @@
+namespace raylib
+
+// Blood 0.0.19 cannot pass a record containing std.ffi.MutPtr by mutable
+// reference to C. Preserve each pointer slot as one opaque word.
+@repr(C) @derive(Copy)
+pub struct Address {
+    priv bits: @word@
+}
+
+pub fn Address.null() -> Address {
+    Address { bits: 0 }
+}
+
+pub fn Address.from_ptr<T>(p: std.ffi.MutPtr<T>) -> Address {
+    Address { bits: p.raw()@narrow@ }
+}
+
+pub fn Address.raw(address: Address) -> u64 {
+    address.bits@widen@
+}
+
+pub fn Address.is_null(address: Address) -> bool {
+    address.bits == 0
+}

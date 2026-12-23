@@ -42,3 +42,28 @@ priv fn check_audio() needs { raylib.C } {
     raylib.C.play_audio_stream(move stream)
     raylib.C.stop_audio_stream(move stream)
 }
+
+priv fn check_allocations() needs { raylib.RL, raylib.Resources, std.sys.Fs } {
+    let data = std.sys.Fs.read("font.ttf") ?? []
+    assert data.len() > 0
+    let count: i32 = 0
+    let glyphs = raylib.RL.LoadFontData(data, data.len().to_i32(), 24, .None, 0, raylib.FONT_DEFAULT, mut count)
+    assert !glyphs.is_null() && count > 0
+    defer raylib.RL.UnloadFontData(glyphs, count)
+    let rects = std.ffi.MutPtr.null<raylib.Rectangle>()
+    let atlas = raylib.RL.GenImageFontAtlas(glyphs, mut rects, count, 24, 2, 0)
+    assert raylib.RL.IsImageValid(move atlas) && !rects.is_null()
+    raylib.Resources.free_atlas_rectangles(rects)
+    raylib.RL.UnloadImage(move atlas)
+
+    let length: i32 = 0
+    let materials = raylib.RL.LoadMaterials(c"test.mtl", mut length)
+    assert !materials.is_null() && length == 2
+    defer raylib.Resources.unload_materials(materials, length)
+    let first = raylib.Resources.material_at(materials, length, 0)
+    let second = raylib.Resources.material_at(materials, length, 1)
+    assert !first.maps.is_null() && !second.maps.is_null()
+    assert first.maps.raw() != second.maps.raw()
+    let missing = raylib.Resources.material_at(materials, length, length)
+    assert missing.maps.is_null()
+}

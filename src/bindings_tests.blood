@@ -1,5 +1,17 @@
 namespace raylib
 
+test "upstream names and Blood names use the same ABI" {
+    provide { C, RL } {
+        let c = RL.GetColor(0x103040ff)
+        assert C.color_to_int(move c) == RL.ColorToInt(move c)
+        let v = C.vector2_one()
+        assert RL.Vector2Length(move v) > 1.4
+        assert CAMERA_CULL_DISTANCE_NEAR == RL_CULL_DISTANCE_NEAR
+        assert CAMERA_CULL_DISTANCE_FAR == RL_CULL_DISTANCE_FAR
+        assert RLGL_VERSION == "6.0" && MAX_TOUCH_POINTS == 8
+    }
+}
+
 test "packed colors cross the C ABI in both directions" {
     provide { C } {
         let c = C.get_color(0x103040ff)
@@ -128,7 +140,8 @@ test "C strings preserve UTF-8 and literal percent signs" {
 
 test "OpenGL version and gesture entry points are linked" {
     provide { C } {
-        assert C.rl_get_version() == RL_OPENGL_33
+        let version = C.rl_get_version()
+        assert version == RL_OPENGL_33 || version == RL_OPENGL_43
         C.update_gestures()
         assert !C.is_gesture_detected(GESTURE_TAP)
     }

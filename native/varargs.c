@@ -3,9 +3,12 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <stdint.h>
 
-_Static_assert(sizeof(void *) == sizeof(uint64_t), "raylib.Address requires 64-bit pointers");
+#ifdef __wasm32__
+_Static_assert(sizeof(void *) == 4, "Web raylib.Address requires 32-bit pointers");
+#else
+_Static_assert(sizeof(void *) == 8, "Desktop raylib.Address requires 64-bit pointers");
+#endif
 
 extern void TraceLog(int level, const char *format, ...);
 extern const char *TextFormat(const char *format, ...);

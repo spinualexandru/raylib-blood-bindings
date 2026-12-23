@@ -1,0 +1,12 @@
+namespace raylib
+
+pub extern service Resources {
+    /// Release only the rectangle array allocated by GenImageFontAtlas.
+    fn free_atlas_rectangles(rectangles: std.ffi.MutPtr<Rectangle>) = "MemFree"
+
+    /// Borrow a material by value. Its maps and textures remain owned by the array.
+    fn material_at(materials: std.ffi.MutPtr<Material>, count: i32, index: i32) -> Material = "rbb_material_at"
+
+    /// Release every material and the array itself using the count from LoadMaterials.
+    fn unload_materials(materials: std.ffi.MutPtr<Material>, count: i32) = "rbb_unload_materials"
+}

@@ -4,6 +4,8 @@ After [setting up raylib](../README.md#run-the-examples), run `make gallery` fro
 
 The [gallery](studies/src/gallery.blood) and all six demos use the `raylib.C` bindings. Each screenshot links to a nine-second recording captured from the bindings build. You can also open [the video gallery](media/index.html) locally after cloning the repo.
 
+For a browser example, [build Comet with Emscripten](../README.md#build-for-the-web). Its [Blood source](web/src/main.blood) uses the original raylib function names through `raylib.RL`. Hold and drag to move the orbiting dots.
+
 | 01 · Liquid Ruby | 02 · Plasma |
 | --- | --- |
 | [![A reflective crimson ring and orbiting droplets](media/shader.png)](media/shader.mp4) | [![Plasma running next to its Intel 8080 registers](media/8080.png)](media/8080.mp4) |

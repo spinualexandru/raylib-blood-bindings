@@ -1,0 +1,45 @@
+namespace web
+
+// Emscripten calls this once per animation frame. Return control to the browser
+// after EndDrawing so input and other tabs stay responsive.
+@export("render_frame")
+pub fn frame() {
+    provide { raylib.RL } {
+        if !raylib.RL.IsWindowReady() {
+            raylib.RL.InitWindow(800, 480, c"Comet | raylib + Blood")
+            assert raylib.RL.IsWindowReady()
+            let font = raylib.RL.GetFontDefault()
+            assert !font.glyphs.is_null() && font.glyph_count > 0
+        }
+
+        let center = raylib.Vector2 { x: 400.0, y: 240.0 }
+        if raylib.RL.IsMouseButtonDown(raylib.MOUSE_BUTTON_LEFT) {
+            center = raylib.RL.GetMousePosition()
+        }
+        let time = raylib.RL.GetTime().to_f32()
+        let ink = raylib.Color { r: 18, g: 15, b: 19, a: 255 }
+        let ruby = raylib.Color { r: 250, g: 55, b: 67, a: 255 }
+        let paper = raylib.Color { r: 255, g: 237, b: 213, a: 255 }
+        raylib.RL.BeginDrawing()
+        raylib.RL.ClearBackground(move ink)
+        for ring in 0..5 {
+            let n = ring.to_f32()
+            let radius = 52.0 + n * 32.0
+            let tint = if ring == 2 { paper } else { ruby }
+            for step in 0..36 {
+                let t = step.to_f32() / 36.0
+                let offset = raylib.Vector2 { x: radius, y: 0.0 }
+                let angle = time * (2.3 - n * 0.35) + n * 1.6 - t * 3.8
+                let arm = raylib.RL.Vector2Rotate(move offset, angle)
+                let dot = raylib.RL.Vector2Add(move center, move arm)
+                let color = raylib.RL.Fade(move tint, 1.0 - t)
+                raylib.RL.DrawCircleV(move dot, 11.0 - t * 9.0, move color)
+            }
+        }
+        raylib.RL.DrawCircleV(move center, 15.0, move paper)
+        raylib.RL.DrawText(c"COMET", 28, 24, 30, move paper)
+        raylib.RL.DrawText(c"RAYLIB  /  BLOOD  /  WEB", 28, 60, 10, move ruby)
+        raylib.RL.DrawText(c"HOLD AND DRAG TO MOVE", 28, 442, 10, move paper)
+        raylib.RL.EndDrawing()
+    }
+}

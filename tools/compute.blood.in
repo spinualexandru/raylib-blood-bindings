@@ -1,0 +1,30 @@
+// rlgl has no memory barrier wrapper. Synchronize before reading shader writes.
+priv extern service GL {
+    fn memory_barrier(bits: u32) = "glMemoryBarrier"
+}
+
+priv fn check_compute() needs { raylib.RL, GL } {
+    raylib.RL.SetConfigFlags(raylib.FLAG_WINDOW_HIDDEN)
+    raylib.RL.InitWindow(64, 64, c"Compute readback")
+    defer raylib.RL.CloseWindow()
+    assert raylib.RL.IsWindowReady()
+    let stage = raylib.RL.rlLoadShader(c"#version 430\nlayout(local_size_x=1) in;\nlayout(std430,binding=0) buffer Data { uint value[]; };\nvoid main() { value[gl_GlobalInvocationID.x] *= 2u; }", raylib.RL_COMPUTE_SHADER)
+    assert stage != 0
+    defer raylib.RL.rlUnloadShader(stage)
+    let program = raylib.RL.rlLoadShaderProgramCompute(stage)
+    assert program != 0
+    defer raylib.RL.rlUnloadShaderProgram(program)
+    let buffer = raylib.RL.rlLoadShaderBuffer(16, .None, raylib.RL_DYNAMIC_COPY)
+    assert buffer != 0 && raylib.RL.rlGetShaderBufferSize(buffer) == 16
+    defer raylib.RL.rlUnloadShaderBuffer(buffer)
+    let data: Vec<u8> = [2, 0, 0, 0, 21, 0, 0, 0, 45, 0, 0, 0, 63, 0, 0, 0]
+    raylib.RL.rlUpdateShaderBuffer(buffer, data, 16, 0)
+    raylib.RL.rlBindShaderBuffer(buffer, 0)
+    raylib.RL.rlEnableShader(program)
+    raylib.RL.rlComputeShaderDispatch(4, 1, 1)
+    raylib.RL.rlDisableShader()
+    GL.memory_barrier(0x0200) // GL_BUFFER_UPDATE_BARRIER_BIT
+    let bytes = Vec.zeroed_u8(16)
+    raylib.RL.rlReadShaderBuffer(buffer, mut bytes, 16, 0)
+    assert bytes[0] == 4 && bytes[4] == 42 && bytes[8] == 90 && bytes[12] == 126
+}
